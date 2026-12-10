@@ -1,0 +1,765 @@
+{
+  "root": "CockpitDeck",
+  "components": {
+    "CockpitDeck": {
+      "signature": "CockpitDeck(title: string, subtitle: string, mode: \"hud\" | \"dispatch\" | \"skypass\" | \"radar\", sector: string, children: (MasterCautionBanner | TelemetryStrip | TacticalRadarCanvas | ArtificialHorizonPFD | DroneDispatchWorkbench | PolarSkyDome | PassTable | TrafficTable | CockpitActionBar | TextBlock)[])",
+      "description": "Root cockpit container for every SkyBurn screen. Always the program's root component."
+    },
+    "MasterCautionBanner": {
+      "signature": "MasterCautionBanner(status: \"GO\" | \"CAUTION\" | \"NO-GO\", readiness: number, headline: string, summary: string, callsignTag: string)",
+      "description": "Avionics annunciator banner — mission status (GO / CAUTION / NO-GO), readiness score ring, headline and summary."
+    },
+    "TelemetryStrip": {
+      "signature": "TelemetryStrip(children: TelemetryTile[])",
+      "description": "4-up telemetry band (2x2 on mobile) of TelemetryTile readouts."
+    },
+    "TelemetryTile": {
+      "signature": "TelemetryTile(label: string, value: string, delta?: string, tone?: \"ok\" | \"warn\" | \"danger\" | \"gold\" | \"accent\")",
+      "description": "Single telemetry readout — label, mono value, delta line, tone."
+    },
+    "TacticalRadarCanvas": {
+      "signature": "TacticalRadarCanvas(sectorName: string, centerLat: number, centerLon: number, rangeNm: number, windKmh: number, windDirDeg: number, issLabel: string, targetsJson: string)",
+      "description": "60fps HTML5 canvas phosphor radar — range rings, rotating sweep, live ADS-B blips with velocity vectors, ISS track arc, wind arrow, click-to-lock readout."
+    },
+    "ArtificialHorizonPFD": {
+      "signature": "ArtificialHorizonPFD(windKmh: $binding<number>, altitudeM: $binding<number>, payloadGrams: $binding<number>, speedKmh: number, headingDeg: number)",
+      "description": "SVG primary flight display — sky/ground pitch ladder, roll arc, speed & altitude tapes. Bind reactive numbers ($wind, $altitude, $payload) for live updates."
+    },
+    "DroneDispatchWorkbench": {
+      "signature": "DroneDispatchWorkbench(sectorId: string, sectorName: string, distance: $binding<number>, payload: $binding<number>, wind: $binding<number>, altitude: $binding<number>, battery: $binding<number>, reserve: $binding<number>, cruiseKmh: number, headingDeg: number, windDirDeg: number, gustsKmh: number)",
+      "description": "Interactive flight-dispatch console bound to $distance, $payload, $wind, $altitude, $battery, $reserve. Local 60fps physics preview + server-enforced 4-gate Flight Release + unsafe-override bypass probe."
+    },
+    "PolarSkyDome": {
+      "signature": "PolarSkyDome(passesJson: string, sectorName: string)",
+      "description": "SVG polar azimuth/elevation sky-dome plotting real SGP4 pass arcs — emerald for naked-eye visible twilight passes, cobalt for radar-only."
+    },
+    "PassTable": {
+      "signature": "PassTable(children: PassRow[])",
+      "description": "Table of upcoming SGP4-computed satellite passes."
+    },
+    "PassRow": {
+      "signature": "PassRow(satellite: string, localTime: string, maxElDeg: number, arc: string, durationMin: number, visible: boolean)",
+      "description": "One upcoming satellite pass — satellite, local time, max elevation, arc, duration, visibility."
+    },
+    "TrafficTable": {
+      "signature": "TrafficTable(children: TrafficRow[], minAlt: $binding<number>)",
+      "description": "Live ADS-B aircraft table with a reactive $minAlt altitude floor slider — dragging filters contacts at 60fps with zero LLM calls."
+    },
+    "TrafficRow": {
+      "signature": "TrafficRow(callsign: string, type: string, altFt: number, speedKt: number, trackDeg: number, distNm: number, bearingDeg: number)",
+      "description": "One live ADS-B aircraft — callsign, type, altitude ft, speed kt, heading, distance nm, bearing."
+    },
+    "CockpitActionBar": {
+      "signature": "CockpitActionBar(children: CockpitButton[])",
+      "description": "Row of CockpitButton actions."
+    },
+    "CockpitButton": {
+      "signature": "CockpitButton(label: string, action: {type: \"open_url\", url: string} | {type: \"continue_conversation\", context?: string} | {type: string, params?: Record<string, any>}, tone?: \"ok\" | \"warn\" | \"danger\" | \"gold\" | \"accent\")",
+      "description": "Action button. The action prop takes one @step or Action([...])."
+    },
+    "TextBlock": {
+      "signature": "TextBlock(title: string, body: string, tone?: \"ok\" | \"warn\" | \"danger\" | \"gold\" | \"accent\")",
+      "description": "Narrative card — title + body text with a tone."
+    }
+  },
+  "componentGroups": [
+    {
+      "name": "Deck",
+      "components": [
+        "CockpitDeck",
+        "MasterCautionBanner",
+        "TelemetryStrip",
+        "TelemetryTile",
+        "TextBlock"
+      ]
+    },
+    {
+      "name": "Scope",
+      "components": [
+        "TacticalRadarCanvas",
+        "ArtificialHorizonPFD",
+        "PolarSkyDome"
+      ]
+    },
+    {
+      "name": "Dispatch",
+      "components": [
+        "DroneDispatchWorkbench"
+      ]
+    },
+    {
+      "name": "Traffic",
+      "components": [
+        "PassTable",
+        "PassRow",
+        "TrafficTable",
+        "TrafficRow"
+      ]
+    },
+    {
+      "name": "Actions",
+      "components": [
+        "CockpitActionBar",
+        "CockpitButton"
+      ]
+    }
+  ],
+  "actions": {
+    "SwitchSector": {
+      "signature": "SwitchSector(target: string)",
+      "description": "Switch the active cockpit sector and/or deck. Param is 'SECTOR' or 'SECTOR:mode' e.g. 'LOS:dispatch'."
+    },
+    "ExportTlePack": {
+      "signature": "ExportTlePack(sectorId: string)",
+      "description": "Download the offline SkyPass TLE + upcoming-passes JSON pack for a sector."
+    },
+    "ExportFlightPlan": {
+      "signature": "ExportFlightPlan(format: string)",
+      "description": "Download the current dispatch mission parameters as a JSON flight plan."
+    }
+  },
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "CockpitDeck": {
+        "$ref": "#/$defs/CockpitDeck"
+      },
+      "MasterCautionBanner": {
+        "$ref": "#/$defs/MasterCautionBanner"
+      },
+      "TelemetryStrip": {
+        "$ref": "#/$defs/TelemetryStrip"
+      },
+      "TelemetryTile": {
+        "$ref": "#/$defs/TelemetryTile"
+      },
+      "TacticalRadarCanvas": {
+        "$ref": "#/$defs/TacticalRadarCanvas"
+      },
+      "ArtificialHorizonPFD": {
+        "$ref": "#/$defs/ArtificialHorizonPFD"
+      },
+      "DroneDispatchWorkbench": {
+        "$ref": "#/$defs/DroneDispatchWorkbench"
+      },
+      "PolarSkyDome": {
+        "$ref": "#/$defs/PolarSkyDome"
+      },
+      "PassTable": {
+        "$ref": "#/$defs/PassTable"
+      },
+      "PassRow": {
+        "$ref": "#/$defs/PassRow"
+      },
+      "TrafficTable": {
+        "$ref": "#/$defs/TrafficTable"
+      },
+      "TrafficRow": {
+        "$ref": "#/$defs/TrafficRow"
+      },
+      "CockpitActionBar": {
+        "$ref": "#/$defs/CockpitActionBar"
+      },
+      "CockpitButton": {
+        "$ref": "#/$defs/CockpitButton"
+      },
+      "TextBlock": {
+        "$ref": "#/$defs/TextBlock"
+      }
+    },
+    "required": [
+      "CockpitDeck",
+      "MasterCautionBanner",
+      "TelemetryStrip",
+      "TelemetryTile",
+      "TacticalRadarCanvas",
+      "ArtificialHorizonPFD",
+      "DroneDispatchWorkbench",
+      "PolarSkyDome",
+      "PassTable",
+      "PassRow",
+      "TrafficTable",
+      "TrafficRow",
+      "CockpitActionBar",
+      "CockpitButton",
+      "TextBlock"
+    ],
+    "additionalProperties": false,
+    "$defs": {
+      "CockpitDeck": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "subtitle": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "hud",
+              "dispatch",
+              "skypass",
+              "radar"
+            ]
+          },
+          "sector": {
+            "type": "string"
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MasterCautionBanner"
+                },
+                {
+                  "$ref": "#/$defs/TelemetryStrip"
+                },
+                {
+                  "$ref": "#/$defs/TacticalRadarCanvas"
+                },
+                {
+                  "$ref": "#/$defs/ArtificialHorizonPFD"
+                },
+                {
+                  "$ref": "#/$defs/DroneDispatchWorkbench"
+                },
+                {
+                  "$ref": "#/$defs/PolarSkyDome"
+                },
+                {
+                  "$ref": "#/$defs/PassTable"
+                },
+                {
+                  "$ref": "#/$defs/TrafficTable"
+                },
+                {
+                  "$ref": "#/$defs/CockpitActionBar"
+                },
+                {
+                  "$ref": "#/$defs/TextBlock"
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "title",
+          "subtitle",
+          "mode",
+          "sector",
+          "children"
+        ],
+        "additionalProperties": false,
+        "description": "Root cockpit container for every SkyBurn screen. Always the program's root component."
+      },
+      "MasterCautionBanner": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "GO",
+              "CAUTION",
+              "NO-GO"
+            ]
+          },
+          "readiness": {
+            "type": "number"
+          },
+          "headline": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "callsignTag": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "readiness",
+          "headline",
+          "summary",
+          "callsignTag"
+        ],
+        "additionalProperties": false,
+        "description": "Avionics annunciator banner — mission status (GO / CAUTION / NO-GO), readiness score ring, headline and summary."
+      },
+      "TelemetryStrip": {
+        "type": "object",
+        "properties": {
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/TelemetryTile"
+            }
+          }
+        },
+        "required": [
+          "children"
+        ],
+        "additionalProperties": false,
+        "description": "4-up telemetry band (2x2 on mobile) of TelemetryTile readouts."
+      },
+      "TelemetryTile": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "delta": {
+            "type": "string"
+          },
+          "tone": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "warn",
+              "danger",
+              "gold",
+              "accent"
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "value"
+        ],
+        "additionalProperties": false,
+        "description": "Single telemetry readout — label, mono value, delta line, tone."
+      },
+      "TacticalRadarCanvas": {
+        "type": "object",
+        "properties": {
+          "sectorName": {
+            "type": "string"
+          },
+          "centerLat": {
+            "type": "number"
+          },
+          "centerLon": {
+            "type": "number"
+          },
+          "rangeNm": {
+            "type": "number"
+          },
+          "windKmh": {
+            "type": "number"
+          },
+          "windDirDeg": {
+            "type": "number"
+          },
+          "issLabel": {
+            "type": "string"
+          },
+          "targetsJson": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sectorName",
+          "centerLat",
+          "centerLon",
+          "rangeNm",
+          "windKmh",
+          "windDirDeg",
+          "issLabel",
+          "targetsJson"
+        ],
+        "additionalProperties": false,
+        "description": "60fps HTML5 canvas phosphor radar — range rings, rotating sweep, live ADS-B blips with velocity vectors, ISS track arc, wind arrow, click-to-lock readout."
+      },
+      "ArtificialHorizonPFD": {
+        "type": "object",
+        "properties": {
+          "windKmh": {
+            "type": "number"
+          },
+          "altitudeM": {
+            "type": "number"
+          },
+          "payloadGrams": {
+            "type": "number"
+          },
+          "speedKmh": {
+            "type": "number"
+          },
+          "headingDeg": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "windKmh",
+          "altitudeM",
+          "payloadGrams",
+          "speedKmh",
+          "headingDeg"
+        ],
+        "additionalProperties": false,
+        "description": "SVG primary flight display — sky/ground pitch ladder, roll arc, speed & altitude tapes. Bind reactive numbers ($wind, $altitude, $payload) for live updates."
+      },
+      "DroneDispatchWorkbench": {
+        "type": "object",
+        "properties": {
+          "sectorId": {
+            "type": "string"
+          },
+          "sectorName": {
+            "type": "string"
+          },
+          "distance": {
+            "type": "number"
+          },
+          "payload": {
+            "type": "number"
+          },
+          "wind": {
+            "type": "number"
+          },
+          "altitude": {
+            "type": "number"
+          },
+          "battery": {
+            "type": "number"
+          },
+          "reserve": {
+            "type": "number"
+          },
+          "cruiseKmh": {
+            "type": "number"
+          },
+          "headingDeg": {
+            "type": "number"
+          },
+          "windDirDeg": {
+            "type": "number"
+          },
+          "gustsKmh": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "sectorId",
+          "sectorName",
+          "distance",
+          "payload",
+          "wind",
+          "altitude",
+          "battery",
+          "reserve",
+          "cruiseKmh",
+          "headingDeg",
+          "windDirDeg",
+          "gustsKmh"
+        ],
+        "additionalProperties": false,
+        "description": "Interactive flight-dispatch console bound to $distance, $payload, $wind, $altitude, $battery, $reserve. Local 60fps physics preview + server-enforced 4-gate Flight Release + unsafe-override bypass probe."
+      },
+      "PolarSkyDome": {
+        "type": "object",
+        "properties": {
+          "passesJson": {
+            "type": "string"
+          },
+          "sectorName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "passesJson",
+          "sectorName"
+        ],
+        "additionalProperties": false,
+        "description": "SVG polar azimuth/elevation sky-dome plotting real SGP4 pass arcs — emerald for naked-eye visible twilight passes, cobalt for radar-only."
+      },
+      "PassTable": {
+        "type": "object",
+        "properties": {
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PassRow"
+            }
+          }
+        },
+        "required": [
+          "children"
+        ],
+        "additionalProperties": false,
+        "description": "Table of upcoming SGP4-computed satellite passes."
+      },
+      "PassRow": {
+        "type": "object",
+        "properties": {
+          "satellite": {
+            "type": "string"
+          },
+          "localTime": {
+            "type": "string"
+          },
+          "maxElDeg": {
+            "type": "number"
+          },
+          "arc": {
+            "type": "string"
+          },
+          "durationMin": {
+            "type": "number"
+          },
+          "visible": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "satellite",
+          "localTime",
+          "maxElDeg",
+          "arc",
+          "durationMin",
+          "visible"
+        ],
+        "additionalProperties": false,
+        "description": "One upcoming satellite pass — satellite, local time, max elevation, arc, duration, visibility."
+      },
+      "TrafficTable": {
+        "type": "object",
+        "properties": {
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/TrafficRow"
+            }
+          },
+          "minAlt": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "children",
+          "minAlt"
+        ],
+        "additionalProperties": false,
+        "description": "Live ADS-B aircraft table with a reactive $minAlt altitude floor slider — dragging filters contacts at 60fps with zero LLM calls."
+      },
+      "TrafficRow": {
+        "type": "object",
+        "properties": {
+          "callsign": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "altFt": {
+            "type": "number"
+          },
+          "speedKt": {
+            "type": "number"
+          },
+          "trackDeg": {
+            "type": "number"
+          },
+          "distNm": {
+            "type": "number"
+          },
+          "bearingDeg": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "callsign",
+          "type",
+          "altFt",
+          "speedKt",
+          "trackDeg",
+          "distNm",
+          "bearingDeg"
+        ],
+        "additionalProperties": false,
+        "description": "One live ADS-B aircraft — callsign, type, altitude ft, speed kt, heading, distance nm, bearing."
+      },
+      "CockpitActionBar": {
+        "type": "object",
+        "properties": {
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/CockpitButton"
+            }
+          }
+        },
+        "required": [
+          "children"
+        ],
+        "additionalProperties": false,
+        "description": "Row of CockpitButton actions."
+      },
+      "CockpitButton": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "action": {
+            "$ref": "#/$defs/ActionExpression"
+          },
+          "tone": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "warn",
+              "danger",
+              "gold",
+              "accent"
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "action"
+        ],
+        "additionalProperties": false,
+        "description": "Action button. The action prop takes one @step or Action([...])."
+      },
+      "ActionExpression": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "open_url"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "url"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "continue_conversation"
+              },
+              "context": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string"
+              },
+              "params": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "TextBlock": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "tone": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "warn",
+              "danger",
+              "gold",
+              "accent"
+            ]
+          }
+        },
+        "required": [
+          "title",
+          "body"
+        ],
+        "additionalProperties": false,
+        "description": "Narrative card — title + body text with a tone."
+      }
+    },
+    "actions": {
+      "SwitchSector": {
+        "description": "Switch the active cockpit sector and/or deck. Param is 'SECTOR' or 'SECTOR:mode' e.g. 'LOS:dispatch'.",
+        "params": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "target"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "ExportTlePack": {
+        "description": "Download the offline SkyPass TLE + upcoming-passes JSON pack for a sector.",
+        "params": {
+          "type": "object",
+          "properties": {
+            "sectorId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sectorId"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "ExportFlightPlan": {
+        "description": "Download the current dispatch mission parameters as a JSON flight plan.",
+        "params": {
+          "type": "object",
+          "properties": {
+            "format": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "format"
+          ],
+          "additionalProperties": false
+        }
+      }
+    }
+  },
+  "id": "skyburn"
+}
