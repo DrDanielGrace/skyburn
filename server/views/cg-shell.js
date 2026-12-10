@@ -172,7 +172,7 @@
     { section: "Burn The Chat" },
     { href: "/openui/agentshield", label: "AgentShield", icon: "shield", live: true, match: ["/openui/agentshield", "/openui/agentshield/"] },
     { href: "/openui/skyburn", label: "SkyBurn", icon: "radar", live: true, match: ["/openui/skyburn", "/openui/skyburn/"] },
-    { label: "openui-blender", icon: "cube", queued: true },
+    { label: "openui-godot", icon: "cube", queued: true },
     { label: "UE5 Live World Director", icon: "cpu", queued: true },
     { section: "Ecosystem" },
     { href: "https://hackathon.creativegrace.tech/concordium", label: "Concordium", icon: "bolt" },

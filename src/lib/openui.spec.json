@@ -2,7 +2,7 @@
   "root": "CockpitDeck",
   "components": {
     "CockpitDeck": {
-      "signature": "CockpitDeck(title: string, subtitle: string, mode: \"hud\" | \"dispatch\" | \"skypass\" | \"radar\", sector: string, children: (MasterCautionBanner | TelemetryStrip | TacticalRadarCanvas | ArtificialHorizonPFD | DroneDispatchWorkbench | PolarSkyDome | PassTable | TrafficTable | CockpitActionBar | TextBlock)[])",
+      "signature": "CockpitDeck(title: string, subtitle: string, mode: \"hud\" | \"dispatch\" | \"skypass\" | \"radar\", sector: string, children: (MasterCautionBanner | TelemetryStrip | TacticalRadarCanvas | ArtificialHorizonPFD | OrbitalGlobe3D | DroneDispatchWorkbench | PolarSkyDome | PassTable | TrafficTable | CockpitActionBar | TextBlock)[])",
       "description": "Root cockpit container for every SkyBurn screen. Always the program's root component."
     },
     "MasterCautionBanner": {
@@ -24,6 +24,10 @@
     "ArtificialHorizonPFD": {
       "signature": "ArtificialHorizonPFD(windKmh: $binding<number>, altitudeM: $binding<number>, payloadGrams: $binding<number>, speedKmh: number, headingDeg: number)",
       "description": "SVG primary flight display — sky/ground pitch ladder, roll arc, speed & altitude tapes. Bind reactive numbers ($wind, $altitude, $payload) for live updates."
+    },
+    "OrbitalGlobe3D": {
+      "signature": "OrbitalGlobe3D(sectorName: string, sectorLat: number, sectorLon: number, sectorId: string, satsJson: string)",
+      "description": "Interactive 60fps canvas 3D Earth — atmosphere limb, graticule, stylized continents, drag-to-rotate + auto-rotation, live SGP4 ground tracks and sector line-of-sight ring."
     },
     "DroneDispatchWorkbench": {
       "signature": "DroneDispatchWorkbench(sectorId: string, sectorName: string, distance: $binding<number>, payload: $binding<number>, wind: $binding<number>, altitude: $binding<number>, battery: $binding<number>, reserve: $binding<number>, cruiseKmh: number, headingDeg: number, windDirDeg: number, gustsKmh: number)",
@@ -78,6 +82,7 @@
       "components": [
         "TacticalRadarCanvas",
         "ArtificialHorizonPFD",
+        "OrbitalGlobe3D",
         "PolarSkyDome"
       ]
     },
@@ -140,6 +145,9 @@
       "ArtificialHorizonPFD": {
         "$ref": "#/$defs/ArtificialHorizonPFD"
       },
+      "OrbitalGlobe3D": {
+        "$ref": "#/$defs/OrbitalGlobe3D"
+      },
       "DroneDispatchWorkbench": {
         "$ref": "#/$defs/DroneDispatchWorkbench"
       },
@@ -175,6 +183,7 @@
       "TelemetryTile",
       "TacticalRadarCanvas",
       "ArtificialHorizonPFD",
+      "OrbitalGlobe3D",
       "DroneDispatchWorkbench",
       "PolarSkyDome",
       "PassTable",
@@ -223,6 +232,9 @@
                 },
                 {
                   "$ref": "#/$defs/ArtificialHorizonPFD"
+                },
+                {
+                  "$ref": "#/$defs/OrbitalGlobe3D"
                 },
                 {
                   "$ref": "#/$defs/DroneDispatchWorkbench"
@@ -405,6 +417,35 @@
         ],
         "additionalProperties": false,
         "description": "SVG primary flight display — sky/ground pitch ladder, roll arc, speed & altitude tapes. Bind reactive numbers ($wind, $altitude, $payload) for live updates."
+      },
+      "OrbitalGlobe3D": {
+        "type": "object",
+        "properties": {
+          "sectorName": {
+            "type": "string"
+          },
+          "sectorLat": {
+            "type": "number"
+          },
+          "sectorLon": {
+            "type": "number"
+          },
+          "sectorId": {
+            "type": "string"
+          },
+          "satsJson": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sectorName",
+          "sectorLat",
+          "sectorLon",
+          "sectorId",
+          "satsJson"
+        ],
+        "additionalProperties": false,
+        "description": "Interactive 60fps canvas 3D Earth — atmosphere limb, graticule, stylized continents, drag-to-rotate + auto-rotation, live SGP4 ground tracks and sector line-of-sight ring."
       },
       "DroneDispatchWorkbench": {
         "type": "object",

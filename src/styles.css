@@ -83,10 +83,27 @@ html, body, .cg-app, .cg-main, .cg-canvas { overflow-x: clip; max-width: 100vw; 
 .sb-sector:hover { color: var(--text); border-color: var(--border-strong); }
 .sb-sector.is-on { color: var(--gold); border-color: var(--gold-border); background: var(--gold-soft); }
 .sb-sector:disabled { opacity: .5; cursor: not-allowed; }
+
+/* 1-click mission quick-launch pills */
+.sb-missions { display: flex; gap: 8px; flex-wrap: wrap; margin-block-start: 12px; }
+.sb-mission {
+  appearance: none; border: 1px solid var(--border); background: var(--surface-subtle);
+  color: var(--text); font-size: 12.5px; font-weight: 600;
+  border-radius: 999px; padding-block: 8px; padding-inline: 14px; cursor: pointer;
+  transition: all .16s ease; white-space: nowrap;
+}
+.sb-mission:hover {
+  color: var(--accent); border-color: var(--accent-border, var(--border-strong));
+  background: var(--accent-soft, var(--surface-hover)); transform: translateY(-1px);
+}
+.sb-mission:active { transform: scale(.97); }
+.sb-mission:disabled { opacity: .5; cursor: not-allowed; }
 @media (max-width: 640px) {
   .sb-command-row { gap: 8px; }
   .sb-sep { display: none; }
   .sb-sector-pills { width: 100%; }
+  .sb-missions { gap: 6px; }
+  .sb-mission { font-size: 11.5px; padding-block: 7px; padding-inline: 11px; }
 }
 
 /* ---------- deck stage ---------- */
@@ -118,10 +135,13 @@ html, body, .cg-app, .cg-main, .cg-canvas { overflow-x: clip; max-width: 100vw; 
 @keyframes sb-cell-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
 @media (min-width: 1080px) {
-  .sb-deck[data-mode="hud"] .sb-deck-cell[data-kind="TacticalRadarCanvas"] { grid-column: span 8; }
+  .sb-deck[data-mode="hud"] .sb-deck-cell[data-kind="TacticalRadarCanvas"] { grid-column: span 6; }
+  .sb-deck[data-mode="hud"] .sb-deck-cell[data-kind="OrbitalGlobe3D"] { grid-column: span 6; }
   .sb-deck[data-mode="hud"] .sb-deck-cell[data-kind="ArtificialHorizonPFD"] { grid-column: span 4; }
-  .sb-deck[data-mode="skypass"] .sb-deck-cell[data-kind="PolarSkyDome"] { grid-column: span 5; }
-  .sb-deck[data-mode="skypass"] .sb-deck-cell[data-kind="PassTable"] { grid-column: span 7; }
+  .sb-deck[data-mode="hud"] .sb-deck-cell[data-kind="CockpitActionBar"] { grid-column: span 8; }
+  .sb-deck[data-mode="skypass"] .sb-deck-cell[data-kind="OrbitalGlobe3D"] { grid-column: span 6; }
+  .sb-deck[data-mode="skypass"] .sb-deck-cell[data-kind="PolarSkyDome"] { grid-column: span 6; }
+  .sb-deck[data-mode="skypass"] .sb-deck-cell[data-kind="PassTable"] { grid-column: 1 / -1; }
   .sb-deck[data-mode="radar"] .sb-deck-cell[data-kind="TacticalRadarCanvas"] { grid-column: span 7; }
   .sb-deck[data-mode="radar"] .sb-deck-cell[data-kind="TrafficTable"] { grid-column: span 5; }
 }
@@ -250,6 +270,29 @@ html, body, .cg-app, .cg-main, .cg-canvas { overflow-x: clip; max-width: 100vw; 
 }
 .sb-radar-hint { margin-block-start: 10px; font-size: 10.5px; color: var(--text-muted); }
 
+/* ---------- orbital globe 3D ---------- */
+.sb-globe { display: flex; flex-direction: column; }
+.sb-globe-canvas {
+  width: 100%; aspect-ratio: 4 / 3; max-height: 460px;
+  border-radius: 14px; border: 1px solid var(--border);
+  background: var(--bg-deep); cursor: grab; display: block; touch-action: none;
+}
+.sb-globe-canvas:active { cursor: grabbing; }
+.sb-globe-legend {
+  display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+  margin-block-start: 10px; font-size: 10.5px; color: var(--text-muted);
+}
+.sb-globe-legend .sb-dot { display: inline-block; width: 7px; height: 7px; border-radius: 999px; margin-inline-end: 5px; }
+
+/* ---------- synthesized audio pill ---------- */
+.sb-audio { cursor: pointer; border: none; font-family: inherit; }
+.sb-audio.is-on { border-color: var(--ok-border, var(--border)); color: var(--ok); }
+.sb-audio-dot {
+  display: inline-block; width: 7px; height: 7px; border-radius: 999px;
+  background: var(--text-muted); opacity: .5; flex: none;
+}
+.sb-audio-dot.on { background: var(--ok); box-shadow: 0 0 8px var(--ok); opacity: 1; animation: cg-pulse 1.4s ease-in-out infinite; }
+
 /* ---------- artificial horizon PFD ---------- */
 .sb-pfd-svg { display: block; width: 100%; max-width: 340px; margin-inline: auto; }
 
@@ -279,14 +322,15 @@ html, body, .cg-app, .cg-main, .cg-canvas { overflow-x: clip; max-width: 100vw; 
 .sb-slider input[type="range"]:disabled { opacity: .5; cursor: not-allowed; }
 
 .sb-dispatch-right { display: flex; flex-direction: column; gap: 12px; }
-.sb-reserve { display: flex; align-items: center; gap: 14px; }
+.sb-reserve { display: flex; align-items: center; gap: 18px; }
 .sb-ring { position: relative; width: 96px; height: 58px; flex: none; }
 .sb-ring svg { width: 100%; height: 100%; }
 .sb-ring-num {
   position: absolute; inset: 0; display: flex; flex-direction: column;
-  align-items: center; justify-content: flex-end; gap: 0;
+  align-items: center; justify-content: flex-end; padding-block-end: 2px;
 }
 .sb-ring-score { font-family: "JetBrains Mono", monospace; font-size: 20px; font-weight: 600; line-height: 1; }
+.sb-reserve-meta { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .sb-ring-grade { font-size: 9px; color: var(--text-muted); text-transform: uppercase; letter-spacing: .06em; }
 .sb-phys {
   display: flex; flex-direction: column; gap: 5px; font-size: 11px;

@@ -12,6 +12,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod/v4";
 import { safeHttpsUrl } from "./url";
+import { playClearanceChime, playMasterCautionAlarm, playRadarPing, playTargetLock } from "./audio";
 
 const API = "/api/openui/skyburn";
 
@@ -278,8 +279,10 @@ const TacticalRadarCanvas = defineComponent({
         ctx.fillText("E", cx + R + 8, cy + 4);
         ctx.textAlign = "left";
 
-        /* rotating sweep beam */
-        sweep = (sweep + 0.014) % (Math.PI * 2);
+        /* rotating sweep beam — sonar ping once per revolution */
+        const nextSweep = sweep + 0.014;
+        if (nextSweep >= Math.PI * 2) playRadarPing();
+        sweep = nextSweep % (Math.PI * 2);
         const grad = ctx.createConicGradient
           ? ctx.createConicGradient(sweep, cx, cy)
           : null;
@@ -410,6 +413,7 @@ const TacticalRadarCanvas = defineComponent({
         }
       }
       setLocked(best);
+      if (best) playTargetLock();
     };
 
     return (
@@ -731,6 +735,8 @@ const DroneDispatchWorkbench = defineComponent({
           reason: j.reason,
           release: j.release,
         });
+        if (r.ok && j.ok) playClearanceChime();
+        else if (r.status === 403) playMasterCautionAlarm();
       } catch {
         setOutcome({ ok: false, status: 0, code: "NETWORK", reason: "dispatch endpoint unreachable" });
       } finally {
@@ -867,10 +873,12 @@ const DroneDispatchWorkbench = defineComponent({
                 </svg>
                 <div className="sb-ring-num">
                   <span className="sb-ring-score mono">{Number.isFinite(phys.reservePct) ? `${phys.reservePct.toFixed(0)}%` : "—"}</span>
-                  <span className="sb-ring-grade">reserve · floor {reqPct}%</span>
                 </div>
               </div>
-              <div className={`sb-status sb-status-${phys.go ? "ok" : "danger"}`}>{phys.go ? "GO" : "NO-GO"}</div>
+              <div className="sb-reserve-meta">
+                <span className="sb-ring-grade">reserve · floor {reqPct}%</span>
+                <div className={`sb-status sb-status-${phys.go ? "ok" : "danger"}`}>{phys.go ? "GO" : "NO-GO"}</div>
+              </div>
             </div>
             <div className="sb-phys mono">
               <div><span>headwind</span><b>{phys.headwind.toFixed(1)} km/h</b></div>
@@ -1032,6 +1040,339 @@ const PolarSkyDome = defineComponent({
         <div className="sb-dome-legend mono">
           <span><i className="sb-dot" style={{ background: "var(--ok)" }} /> naked-eye visible (twilight)</span>
           <span><i className="sb-dot" style={{ background: "var(--accent)" }} /> radar pass</span>
+        </div>
+      </div>
+    );
+  },
+});
+
+/* ------------------------------------------------------------------ */
+/* OrbitalGlobe3D — canvas orthographic Earth + live SGP4 tracks       */
+/* ------------------------------------------------------------------ */
+
+interface GlobeSat {
+  name: string;
+  lat: number;
+  lon: number;
+  altKm: number;
+  velKmS: number;
+  track: [number, number][];
+}
+
+/* Sector city pins — all four pads, active one highlighted. */
+const CITY_PINS: { id: string; lat: number; lon: number }[] = [
+  { id: "LHR", lat: 51.47, lon: -0.4543 },
+  { id: "LOS", lat: 6.5244, lon: 3.3792 },
+  { id: "JFK", lat: 40.6413, lon: -73.7781 },
+  { id: "HND", lat: 35.5494, lon: 139.7798 },
+];
+
+/* Coarse stylized continent outlines ([lat, lon] rings) — enough to read
+   Lagos/West Africa, London, New York and Tokyo at a glance. */
+const CONTINENTS: [number, number][][] = [
+  /* Africa */
+  [[35,-6],[37,10],[32,32],[20,37],[11,51],[-1,41],[-12,40],[-26,33],[-34,19],[-28,16],[-18,12],[-5,9],[4,-7],[5,-13],[15,-17],[23,-16],[30,-10],[35,-6]],
+  /* Europe */
+  [[36,-6],[38,-9],[43,-9],[44,-1],[47,-2],[50,-5],[51,1],[54,8],[58,6],[62,6],[70,19],[70,29],[66,33],[60,28],[56,21],[54,18],[48,14],[45,14],[41,19],[38,23],[36,23],[37,15],[40,9],[38,0],[36,-6]],
+  /* North America */
+  [[70,-160],[71,-125],[71,-95],[73,-80],[60,-64],[50,-60],[45,-70],[35,-76],[26,-80],[19,-96],[16,-95],[20,-105],[30,-114],[40,-124],[49,-125],[55,-132],[60,-148],[65,-168],[70,-160]],
+  /* South America */
+  [[11,-74],[6,-52],[-5,-35],[-20,-40],[-38,-62],[-52,-70],[-45,-73],[-30,-71],[-15,-75],[-5,-80],[5,-77],[11,-74]],
+  /* Asia */
+  [[70,30],[71,60],[75,100],[73,140],[66,170],[60,162],[55,138],[46,141],[35,129],[30,122],[22,108],[9,105],[2,100],[8,78],[20,72],[25,58],[30,50],[36,36],[41,28],[48,30],[58,30],[70,30]],
+  /* Australia */
+  [[-11,132],[-12,136],[-18,141],[-24,152],[-33,152],[-38,146],[-35,138],[-32,133],[-33,116],[-25,113],[-19,116],[-14,126],[-11,132]],
+];
+
+const OrbitalGlobe3D = defineComponent({
+  name: "OrbitalGlobe3D",
+  description:
+    "Interactive 60fps canvas 3D Earth — atmosphere limb, graticule, stylized continents, drag-to-rotate + auto-rotation, live SGP4 ground tracks and sector line-of-sight ring.",
+  props: z.object({
+    sectorName: z.string().describe("Sector display name"),
+    sectorLat: z.number().describe("Sector latitude"),
+    sectorLon: z.number().describe("Sector longitude"),
+    sectorId: z.string().describe("Sector id label, e.g. LOS"),
+    satsJson: z.string().describe("JSON: [{name,lat,lon,altKm,velKmS,track:[[lat,lon]]}]"),
+  }),
+  component: ({ props, bindSource }) => {
+    const canvasRef = useRef<HTMLCanvasElement | null>(null);
+    const dragRef = useRef<{ x: number; y: number } | null>(null);
+    const rotRef = useRef({ y: 0.6, tilt: -0.38 });
+    const [dragging, setDragging] = useState(false);
+
+    const sats = useMemo<GlobeSat[]>(() => {
+      try {
+        const j = JSON.parse(props.satsJson);
+        return Array.isArray(j) ? j : [];
+      } catch {
+        return [];
+      }
+    }, [props.satsJson]);
+
+    useEffect(() => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      let raf = 0;
+      let last = performance.now();
+      let pulse = 0;
+      const css = getComputedStyle(canvas);
+      const cAccent = css.getPropertyValue("--accent").trim() || "#93ADFF";
+      const cOk = css.getPropertyValue("--ok").trim() || "#34D399";
+      const cGold = css.getPropertyValue("--gold").trim() || "#FFD466";
+      const cBorder = css.getPropertyValue("--border").trim() || "#2A3A66";
+      const cMuted = css.getPropertyValue("--text-muted").trim() || "#8A94B8";
+
+      const draw = (now: number) => {
+        const dt = Math.min(50, now - last);
+        last = now;
+        pulse = (pulse + dt * 0.004) % (Math.PI * 2);
+        if (!dragRef.current) rotRef.current.y -= dt * 0.00006;
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const w = canvas.clientWidth;
+        const h = canvas.clientHeight;
+        if (w === 0) {
+          raf = requestAnimationFrame(draw);
+          return;
+        }
+        if (canvas.width !== Math.round(w * dpr)) {
+          canvas.width = Math.round(w * dpr);
+          canvas.height = Math.round(h * dpr);
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+        const cx = w / 2;
+        const cy = h / 2;
+        const R = Math.min(cx, cy) - 22;
+        const { y: rotY, tilt } = rotRef.current;
+        const cosT = Math.cos(tilt);
+        const sinT = Math.sin(tilt);
+
+        /* lat/lon → rotated screen point; z > 0 faces the viewer */
+        const proj = (lat: number, lon: number) => {
+          const la = D2R(lat);
+          const lo = D2R(lon) + rotY;
+          const x = Math.cos(la) * Math.sin(lo);
+          const y = Math.sin(la);
+          const z = Math.cos(la) * Math.cos(lo);
+          const y2 = y * cosT - z * sinT;
+          const z2 = y * sinT + z * cosT;
+          return { x: cx + x * R, y: cy - y2 * R, z: z2 };
+        };
+
+        /* atmosphere limb glow */
+        const glow = ctx.createRadialGradient(cx, cy, R * 0.96, cx, cy, R * 1.22);
+        glow.addColorStop(0, "rgba(147,173,255,0.28)");
+        glow.addColorStop(0.55, "rgba(53,87,183,0.10)");
+        glow.addColorStop(1, "rgba(53,87,183,0)");
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(cx, cy, R * 1.22, 0, Math.PI * 2);
+        ctx.fill();
+
+        /* ocean sphere — midnight flight deck */
+        const ocean = ctx.createRadialGradient(cx - R * 0.35, cy - R * 0.4, R * 0.1, cx, cy, R * 1.02);
+        ocean.addColorStop(0, "#16264F");
+        ocean.addColorStop(0.55, "#0D1836");
+        ocean.addColorStop(1, "#070D1F");
+        ctx.fillStyle = ocean;
+        ctx.beginPath();
+        ctx.arc(cx, cy, R, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "rgba(147,173,255,0.5)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        const poly = (pts: [number, number][], close: boolean, style: string, fill?: string) => {
+          ctx.beginPath();
+          let open = false;
+          let prev = { x: 0, y: 0, z: -1 };
+          for (const [la, lo] of pts) {
+            const p = proj(la, lo);
+            if (p.z > -0.02) {
+              if (!open) {
+                ctx.moveTo(p.x, p.y);
+                open = true;
+              } else ctx.lineTo(p.x, p.y);
+            } else open = false;
+            prev = p;
+          }
+          if (close && open && prev.z > -0.02) ctx.closePath();
+          if (fill && open) {
+            ctx.fillStyle = fill;
+            ctx.fill();
+          }
+          ctx.strokeStyle = style;
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+        };
+
+        /* graticule — parallels every 30° */
+        ctx.strokeStyle = cBorder;
+        for (let la = -60; la <= 60; la += 30) {
+          const ring: [number, number][] = [];
+          for (let lo = 0; lo <= 360; lo += 6) ring.push([la, lo]);
+          ctx.globalAlpha = 0.35;
+          poly(ring, false, cBorder);
+          ctx.globalAlpha = 1;
+        }
+        /* meridians every 30° */
+        for (let lo = 0; lo < 360; lo += 30) {
+          const mer: [number, number][] = [];
+          for (let la = -88; la <= 88; la += 6) mer.push([la, lo]);
+          ctx.globalAlpha = 0.35;
+          poly(mer, false, cBorder);
+          ctx.globalAlpha = 1;
+        }
+
+        /* continents */
+        for (const cont of CONTINENTS) poly(cont, true, "rgba(147,173,255,0.55)", "rgba(53,87,183,0.18)");
+
+        /* sector horizon ring (~22° visibility cone for LEO) + pulse */
+        const horizonRing: [number, number][] = [];
+        for (let a = 0; a <= 360; a += 8) {
+          const aa = D2R(a);
+          const dLat = 21 * Math.cos(aa);
+          const dLon = (21 * Math.sin(aa)) / Math.max(0.25, Math.cos(D2R(props.sectorLat)));
+          horizonRing.push([props.sectorLat + dLat, props.sectorLon + dLon]);
+        }
+        ctx.setLineDash([3, 4]);
+        poly(horizonRing, true, "rgba(52,211,153,0.5)");
+        ctx.setLineDash([]);
+        /* all four sector city pins — active pad emerald + pulse */
+        for (const city of CITY_PINS) {
+          const isActive = city.id === props.sectorId;
+          const p = proj(city.lat, city.lon);
+          if (p.z <= 0) continue;
+          if (isActive) {
+            const pr = 4 + Math.sin(pulse) * 2;
+            ctx.fillStyle = cOk;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 3.4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = "rgba(52,211,153,0.7)";
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, pr + 5, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.fillStyle = cOk;
+            ctx.font = "600 10px 'JetBrains Mono', monospace";
+            ctx.fillText(city.id, p.x + 10, p.y - 8);
+          } else {
+            ctx.fillStyle = cAccent;
+            ctx.globalAlpha = 0.85;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 2.2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            ctx.font = "8px 'JetBrains Mono', monospace";
+            ctx.fillStyle = cMuted;
+            ctx.fillText(city.id, p.x + 7, p.y - 5);
+          }
+        }
+
+        /* live SGP4 ground tracks + satellite markers */
+        for (const s of sats) {
+          const isIss = /ISS/i.test(s.name);
+          const col = isIss ? cGold : cAccent;
+          if (Array.isArray(s.track) && s.track.length > 1) {
+            ctx.strokeStyle = col;
+            ctx.lineWidth = 1.6;
+            ctx.globalAlpha = 0.9;
+            ctx.beginPath();
+            let open = false;
+            for (const [la, lo] of s.track) {
+              const p = proj(la, lo);
+              if (p.z > 0) {
+                if (!open) {
+                  ctx.moveTo(p.x, p.y);
+                  open = true;
+                } else ctx.lineTo(p.x, p.y);
+              } else open = false;
+            }
+            ctx.stroke();
+            ctx.globalAlpha = 1;
+          }
+          const m = proj(s.lat, s.lon);
+          if (m.z > 0) {
+            const pr = 3.5 + Math.sin(pulse * 1.4) * 1.6;
+            ctx.fillStyle = col;
+            ctx.shadowColor = col;
+            ctx.shadowBlur = 10;
+            ctx.beginPath();
+            ctx.arc(m.x, m.y, 3.6, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+            ctx.strokeStyle = col;
+            ctx.globalAlpha = 0.7;
+            ctx.beginPath();
+            ctx.arc(m.x, m.y, pr + 5, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.globalAlpha = 1;
+            ctx.font = "9px 'JetBrains Mono', monospace";
+            ctx.fillStyle = col;
+            ctx.fillText(`${s.name.split(" ")[0]} ${Math.round(s.altKm)}km`, m.x + 9, m.y - 7);
+          }
+        }
+
+        /* caption */
+        ctx.fillStyle = cMuted;
+        ctx.font = "9px 'JetBrains Mono', monospace";
+        ctx.fillText(dragging ? "ROTATING" : "drag globe to rotate · live SGP4", cx - R, cy + R + 12);
+        ctx.textAlign = "right";
+        ctx.fillStyle = cMuted;
+        ctx.fillText(`${sats.length} SATS`, cx + R, cy + R + 12);
+        ctx.textAlign = "left";
+
+        raf = requestAnimationFrame(draw);
+      };
+      raf = requestAnimationFrame(draw);
+      return () => cancelAnimationFrame(raf);
+    }, [sats, props.sectorLat, props.sectorLon, props.sectorId, dragging]);
+
+    const onPointerDown = (ev: React.PointerEvent<HTMLCanvasElement>) => {
+      ev.currentTarget.setPointerCapture(ev.pointerId);
+      dragRef.current = { x: ev.clientX, y: ev.clientY };
+      setDragging(true);
+    };
+    const onPointerMove = (ev: React.PointerEvent<HTMLCanvasElement>) => {
+      const d = dragRef.current;
+      if (!d) return;
+      rotRef.current.y += (ev.clientX - d.x) * 0.006;
+      rotRef.current.tilt = clamp(rotRef.current.tilt + (ev.clientY - d.y) * 0.004, -1.1, 1.1);
+      dragRef.current = { x: ev.clientX, y: ev.clientY };
+    };
+    const endDrag = () => {
+      dragRef.current = null;
+      setDragging(false);
+    };
+
+    return (
+      <div className="sb-card sb-globe" {...bindSource?.()}>
+        <div className="sb-card-head">
+          <div>
+            <div className="sb-card-eyebrow">Live orbital globe · {props.sectorName}</div>
+            <h3 className="sb-card-title">{sats.map((s) => s.name.split(" ")[0]).join(" + ") || "SGP4"} tracked</h3>
+          </div>
+          <span className="sb-badge sb-badge-ok">REAL SGP4</span>
+        </div>
+        <canvas
+          ref={canvasRef}
+          className="sb-globe-canvas"
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={endDrag}
+          onPointerLeave={endDrag}
+          aria-label="Interactive 3D orbital globe"
+          role="img"
+        />
+        <div className="sb-globe-legend mono">
+          {sats.map((s, i) => (
+            <span key={i}><i className="sb-dot" style={{ background: /ISS/i.test(s.name) ? "var(--gold)" : "var(--accent)" }} /> {s.name} · {Math.round(s.velKmS * 100) / 100} km/s</span>
+          ))}
+          <span><i className="sb-dot" style={{ background: "var(--ok)" }} /> {props.sectorId} horizon</span>
         </div>
       </div>
     );
@@ -1215,6 +1556,7 @@ const sectionRef = z.union([
   TelemetryStrip.ref,
   TacticalRadarCanvas.ref,
   ArtificialHorizonPFD.ref,
+  OrbitalGlobe3D.ref,
   DroneDispatchWorkbench.ref,
   PolarSkyDome.ref,
   PassTable.ref,
@@ -1268,6 +1610,7 @@ export const skyLibrary = createLibrary({
     TelemetryTile,
     TacticalRadarCanvas,
     ArtificialHorizonPFD,
+    OrbitalGlobe3D,
     DroneDispatchWorkbench,
     PolarSkyDome,
     PassTable,
@@ -1281,7 +1624,7 @@ export const skyLibrary = createLibrary({
   actions: [SwitchSector, ExportTlePack, ExportFlightPlan],
   componentGroups: [
     { name: "Deck", components: ["CockpitDeck", "MasterCautionBanner", "TelemetryStrip", "TelemetryTile", "TextBlock"] },
-    { name: "Scope", components: ["TacticalRadarCanvas", "ArtificialHorizonPFD", "PolarSkyDome"] },
+    { name: "Scope", components: ["TacticalRadarCanvas", "ArtificialHorizonPFD", "OrbitalGlobe3D", "PolarSkyDome"] },
     { name: "Dispatch", components: ["DroneDispatchWorkbench"] },
     { name: "Traffic", components: ["PassTable", "PassRow", "TrafficTable", "TrafficRow"] },
     { name: "Actions", components: ["CockpitActionBar", "CockpitButton"] },

@@ -132,6 +132,22 @@ const trafficRows = (tel: SkyTelemetry, max = 14): { names: string; defs: string
   return { names: `[${names}]`, defs };
 };
 
+/* Compact live SGP4 satellite bundle for OrbitalGlobe3D. */
+const satsJson = (tel: SkyTelemetry): string =>
+  JSON.stringify(
+    tel.satellites.map((s) => ({
+      name: s.name,
+      lat: +s.lat.toFixed(3),
+      lon: +s.lon.toFixed(3),
+      altKm: s.altKm,
+      velKmS: s.velKmS,
+      track: s.track,
+    })),
+  );
+
+const globeStatement = (tel: SkyTelemetry): string =>
+  `globe = OrbitalGlobe3D(${q(tel.sector.name)}, ${tel.sector.lat}, ${tel.sector.lon}, ${q(tel.sector.id)}, ${q(satsJson(tel))})`;
+
 const offlineNote = (tel: SkyTelemetry): string | null => {
   const down: string[] = [];
   if (!tel.live.tle) down.push("celestrak-tle");
@@ -164,7 +180,7 @@ function hudDeck(tel: SkyTelemetry): string {
     `$payload = 0`,
     `root = CockpitDeck(${q(`SkyBurn — ${tel.sector.id} Live Glass Cockpit`)}, ${q(
       `Real ADS-B traffic + SGP4 orbital propagation + live surface wind over ${tel.sector.name} — streamed as OpenUI Lang, zero chat.`,
-    )}, "hud", ${q(tel.sector.id)}, [banner, strip, radar, pfd, actions])`,
+    )}, "hud", ${q(tel.sector.id)}, [banner, strip, radar, globe, pfd, actions])`,
     `banner = MasterCautionBanner(${q(status)}, ${readiness}, ${q(
       `${tel.aircraft.count} live contacts on scope`,
     )}, ${q(
@@ -174,6 +190,7 @@ function hudDeck(tel: SkyTelemetry): string {
     )}, ${q(tel.sector.id)})`,
     ...stripStatements(tel),
     radarStatement(tel),
+    globeStatement(tel),
     `pfd = ArtificialHorizonPFD($wind, $altitude, $payload, ${Math.round(tel.weather.windKmh)}, 90)`,
     offlineNote(tel) ?? "",
     ...commonActions(tel.sector.id),
@@ -227,12 +244,13 @@ function skypassDeck(tel: SkyTelemetry): string {
   return [
     `root = CockpitDeck(${q(`Orbital SkyPass — ${tel.sector.id}`)}, ${q(
       `Real SGP4-computed passes over ${tel.sector.name} — ${visible} naked-eye visible in the next 48 hours.`,
-    )}, "skypass", ${q(tel.sector.id)}, [banner, dome, table, actions])`,
+    )}, "skypass", ${q(tel.sector.id)}, [banner, globe, dome, table, actions])`,
     `banner = MasterCautionBanner(${q(visible > 0 ? "GO" : "CAUTION")}, ${visible > 0 ? 90 : 45}, ${q(
       visible > 0 ? `${visible} visible pass${visible === 1 ? "" : "es"} coming` : "No naked-eye passes in 48h",
     )}, ${q(
       "Visibility follows the SkyPass rules: max elevation ≥ 10°, sun below −6° (civil twilight), satellite sunlit.",
     )}, "SKY")`,
+    globeStatement(tel),
     `dome = PolarSkyDome(${q(domeJson)}, ${q(tel.sector.name)})`,
     defs,
     `table = PassTable(${names})`,

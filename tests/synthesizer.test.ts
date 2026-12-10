@@ -112,6 +112,7 @@ describe("synthesizer produces spec-valid OpenUI Lang 1.0", () => {
     const { program } = synthesize({ prompt: "open the hud", telemetry });
     expectCleanParse(program, "hud");
     expect(program).toContain("TacticalRadarCanvas(");
+    expect(program).toContain("OrbitalGlobe3D(");
     expect(program).toContain("ArtificialHorizonPFD(");
   });
   it("dispatch deck parses with 0 errors and declares reactive bindings", () => {
@@ -125,6 +126,7 @@ describe("synthesizer produces spec-valid OpenUI Lang 1.0", () => {
   it("skypass deck parses with 0 errors", () => {
     const { program } = synthesize({ prompt: "iss pass", telemetry });
     expectCleanParse(program, "skypass");
+    expect(program).toContain("OrbitalGlobe3D(");
     expect(program).toContain("PolarSkyDome(");
     expect(program).toContain("@ExportTlePack");
   });

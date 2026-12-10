@@ -7,6 +7,7 @@ import {
 } from "@openuidev/react-lang";
 import { skyLibrary } from "./lib/openui";
 import { safeHttpsUrl } from "./lib/url";
+import { isAudioEnabled, playSwitchClick, setAudioEnabled } from "./lib/audio";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -161,7 +162,7 @@ const NAV: NavItem[] = [
   { section: "Burn The Chat" },
   { href: "/openui/agentshield", label: "AgentShield", icon: "shield", live: true },
   { href: "/openui/skyburn", label: "SkyBurn", icon: "radar", live: true, current: true },
-  { label: "openui-blender", icon: "cube", queued: true },
+  { label: "openui-godot", icon: "cube", queued: true },
   { label: "UE5 Live World Director", icon: "cpu", queued: true },
   { section: "Ecosystem" },
   { href: "https://hackathon.creativegrace.tech/concordium", label: "Concordium", icon: "bolt" },
@@ -303,6 +304,14 @@ const SCENARIOS = [
   { id: "radar", label: "Live ADS-B Radar", note: "Filterable live airspace traffic", prompt: "Show the live ADS-B radar — all airborne contacts on the scope" },
 ] as const;
 
+/* 1-click mission quick-launch — the fun front door. */
+const MISSIONS: { label: string; scenario: string; sector: string; prompt: string }[] = [
+  { label: "🛰️ Track ISS over Lagos", scenario: "skypass", sector: "LOS", prompt: "Track the ISS over Lagos — live orbital globe, sky-dome and tonight's visible passes" },
+  { label: "✈️ Live London airspace", scenario: "radar", sector: "LHR", prompt: "Show all live aircraft over London Heathrow on the tactical scope" },
+  { label: "🚁 Launch Lagos drone", scenario: "dispatch", sector: "LOS", prompt: "Plan a Lagos drone mission — tune the physics and request a server flight release" },
+  { label: "🚨 Test unsafe abort", scenario: "dispatch", sector: "LOS", prompt: "Open the dispatch console — try an unsafe mission and watch the 4-gate server block it with 403" },
+];
+
 const SECTOR_PILLS = [
   { id: "LHR", label: "LHR · London" },
   { id: "LOS", label: "LOS · Lagos" },
@@ -357,6 +366,7 @@ export default function App() {
   const [activeChip, setActiveChip] = useState<string | null>(null);
   const [prompt, setPrompt] = useState("");
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [audioOn, setAudioOn] = useState(isAudioEnabled);
   const [toast, setToast] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const sectorRef = useRef(sector);
@@ -484,6 +494,7 @@ export default function App() {
       const type = event.type as string;
       const params = (event as { params?: Record<string, unknown> }).params ?? {};
       if (type === "SwitchSector") {
+        playSwitchClick();
         const raw = String(params.target ?? params.sectorId ?? "");
         const [sec, mode_] = raw.split(":");
         if (/^[A-Z0-9]{2,8}$/i.test(sec)) {
@@ -541,6 +552,20 @@ export default function App() {
               <span className="cg-dot" />Wind {tel?.weather ? `${Math.round(tel.weather.windKmh)} km/h` : "…"}
             </span>
             <span className="cg-pill is-gold">{mode}</span>
+            <button
+              className={`cg-pill sb-audio${audioOn ? " is-on" : ""}`}
+              onClick={() => {
+                const next = !audioOn;
+                setAudioEnabled(next);
+                setAudioOn(next);
+                if (next) playSwitchClick();
+              }}
+              aria-pressed={audioOn}
+              title={audioOn ? "Mute cockpit audio" : "Enable synthesized cockpit audio"}
+            >
+              <span className={`sb-audio-dot${audioOn ? " on" : ""}`} />
+              {audioOn ? "🔊 Audio ON" : "🔇 Tap for Cockpit Audio"}
+            </button>
             <button className="cg-btn cg-btn-ghost cg-btn-sm" onClick={() => setInspectorOpen(true)}>
               {"<>"} OpenUI Lang
               <span className="sb-insp-badge mono">{parseStats.statements}·{parseStats.errors}err</span>
@@ -555,11 +580,29 @@ export default function App() {
                 key={s.id}
                 className={`sb-seg${activeChip === s.id ? " is-on" : ""}`}
                 disabled={isStreaming}
-                onClick={() => void runStream({ prompt: s.prompt, scenario: s.id }, s.id)}
+                onClick={() => {
+                  playSwitchClick();
+                  void runStream({ prompt: s.prompt, scenario: s.id }, s.id);
+                }}
                 title={s.note}
               >
                 <span className="sb-seg-num mono">{i + 1}</span>
                 {s.label}
+              </button>
+            ))}
+          </div>
+          <div className="sb-missions" aria-label="Mission quick-launch">
+            {MISSIONS.map((m) => (
+              <button
+                key={m.label}
+                className="sb-mission"
+                disabled={isStreaming}
+                onClick={() => {
+                  playSwitchClick();
+                  void runStream({ prompt: m.prompt, scenario: m.scenario, sector: m.sector }, m.scenario);
+                }}
+              >
+                {m.label}
               </button>
             ))}
           </div>
@@ -582,7 +625,10 @@ export default function App() {
                   key={s.id}
                   className={`sb-sector${sector === s.id ? " is-on" : ""}`}
                   disabled={isStreaming}
-                  onClick={() => switchSector(s.id)}
+                  onClick={() => {
+                    playSwitchClick();
+                    switchSector(s.id);
+                  }}
                 >
                   {s.label}
                 </button>
