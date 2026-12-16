@@ -17,7 +17,7 @@ const q = (s: unknown): string =>
     .replace(/\s{2,}/g, " ")
     .trim()}"`;
 
-export const INTENTS = ["hud", "dispatch", "skypass", "radar"] as const;
+export const INTENTS = ["hud", "dispatch", "skypass", "radar", "aircraft"] as const;
 export type Intent = (typeof INTENTS)[number];
 
 export interface SynthesizeInput {
@@ -33,9 +33,14 @@ export function detectIntent(prompt: string): Intent {
   const dispatch = score(["dispatch", "drone", "delivery", "flight plan", "mission", "payload", "release", "battery"]);
   const skypass = score(["pass", "iss", "satellite", "orbit", "station", "sky", "visible", "twilight", "skydome"]);
   const radar = score(["radar", "traffic", "aircraft", "planes", "ads-b", "adsb", "scope", "contacts"]);
+  const lockVerb = score(["lock", "track", "target", "follow"]);
+  /* a callsign with a lock/track verb always means the target-lock deck */
+  if (lockVerb > 0 && extractCallsign(prompt) !== null && dispatch === 0) return "aircraft";
   if (dispatch > 0) return "dispatch";
+  if (Object.keys(extractMission(prompt)).length > 0 && skypass === 0 && radar === 0) return "dispatch";
   if (skypass > 0) return "skypass";
   if (radar > 0) return "radar";
+  if (extractCallsign(prompt) !== null) return "aircraft";
   return "hud";
 }
 
@@ -46,6 +51,56 @@ export function detectSector(prompt: string): string | null {
   if (/\b(los|lagos|murtala)\b/.test(p)) return "LOS";
   if (/\b(jfk|new york|kennedy)\b/.test(p)) return "JFK";
   if (/\b(hnd|tokyo|haneda)\b/.test(p)) return "HND";
+  return null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Free-text extraction — callsigns + mission parameters                */
+/* ------------------------------------------------------------------ */
+
+/* Extract a target aircraft callsign from prompts like "Lock onto BAW59",
+   "track UAL123", "where is BA117" — falls back to any bare airline-style
+   token (2-3 letters + digits) that is not a common English word. */
+export function extractCallsign(prompt: string): string | null {
+  const verb = prompt.match(/(?:lock(?:ing)? onto|lock on|track|target|follow|where(?:'s| is)?|find)\s+([A-Za-z]{2,3}\d{1,4}[A-Za-z]?)\b/i);
+  if (verb) return verb[1].toUpperCase();
+  const bare = prompt.match(/\b([A-Z]{2,3}\d{2,4}[A-Z]?)\b/);
+  if (bare) return bare[1];
+  return null;
+}
+
+export interface MissionParams {
+  distanceKm?: number;
+  payloadGrams?: number;
+  windKmh?: number;
+  batteryWh?: number;
+}
+
+/* Pull mission parameters out of free text: "8 km distance, 1.5 kg payload,
+   30 km/h wind, 260 Wh battery". Numbers seed the reactive sliders exactly. */
+export function extractMission(prompt: string): MissionParams {
+  const out: MissionParams = {};
+  const dist = prompt.match(/(\d+(?:\.\d+)?)\s*(?:kilometre|kilometer|km)(?!\/h|h\b)s?\s*(?:distance|mission|survey|trip|flight|out)?/i)
+    ?? prompt.match(/(?:distance|mission|survey|range)[^0-9]{0,10}(\d+(?:\.\d+)?)\s*(?:kilometre|kilometer|km)(?!\/h|h\b)/i);
+  if (dist) out.distanceKm = Number(dist[1]);
+  const kg = prompt.match(/(\d+(?:\.\d+)?)\s*kg\b/i);
+  if (kg) out.payloadGrams = Math.round(Number(kg[1]) * 1000);
+  else {
+    const g = prompt.match(/(\d+(?:\.\d+)?)\s*(?:g|grams?)\s*(?:payload|of payload|cargo)?/i);
+    if (g) out.payloadGrams = Math.round(Number(g[1]));
+  }
+  const wind = prompt.match(/(\d+(?:\.\d+)?)\s*(?:km\/h|kmh|kph)\s*(?:wind)?/i)
+    ?? prompt.match(/wind[^0-9]{0,10}(\d+(?:\.\d+)?)/i);
+  if (wind) out.windKmh = Number(wind[1]);
+  const batt = prompt.match(/(\d+(?:\.\d+)?)\s*(?:wh|watt[- ]?hours?)\b/i);
+  if (batt) out.batteryWh = Math.round(Number(batt[1]));
+  return out;
+}
+
+/* Extract a spacecraft focus — ISS / Tiangong / CSS. */
+export function extractSpacecraft(prompt: string): string | null {
+  if (/tiangong|tianhe|css|chinese station/i.test(prompt)) return "CSS";
+  if (/\biss\b|zarya|space station/i.test(prompt)) return "ISS";
   return null;
 }
 
@@ -200,16 +255,23 @@ function hudDeck(tel: SkyTelemetry): string {
     .join("\n");
 }
 
-function dispatchDeck(tel: SkyTelemetry): string {
+function dispatchDeck(tel: SkyTelemetry, mission?: MissionParams, prompt?: string): string {
+  const distance = mission?.distanceKm ?? 8;
+  const payload = mission?.payloadGrams ?? 600;
+  const wind = mission?.windKmh ?? Math.round(tel.weather.windKmh);
+  const battery = mission?.batteryWh ?? 260;
+  const custom = mission && Object.keys(mission).length > 0 && prompt;
   return [
-    `$distance = 8`,
-    `$payload = 600`,
-    `$wind = ${Math.round(tel.weather.windKmh)}`,
+    `$distance = ${distance}`,
+    `$payload = ${payload}`,
+    `$wind = ${Math.round(wind)}`,
     `$altitude = 80`,
-    `$battery = 260`,
+    `$battery = ${battery}`,
     `$reserve = 25`,
     `root = CockpitDeck(${q(`Drone Flight-Dispatch — ${tel.sector.id}`)}, ${q(
-      `Tune the mission live at 60fps, then request a server-signed Flight Release through the 4-gate safety protocol.`,
+      custom
+        ? `${prompt.trim().slice(0, 110)} — seeded with your exact mission parameters · gusts ${Math.round(tel.weather.gustsKmh)} km/h live at ${tel.sector.id}.`
+        : `Tune the mission live at 60fps, then request a server-signed Flight Release through the 4-gate safety protocol.`,
     )}, "dispatch", ${q(tel.sector.id)}, [banner, wb, actions])`,
     `banner = MasterCautionBanner("CAUTION", 55, "Mission not yet released", ${q(
       `The console evaluates physics locally; only the server can issue an FLR release. Live gusts at ${tel.sector.id}: ${Math.round(
@@ -224,8 +286,60 @@ function dispatchDeck(tel: SkyTelemetry): string {
   ].join("\n");
 }
 
-function skypassDeck(tel: SkyTelemetry): string {
-  const passes = tel.passes.slice(0, 8);
+/* TCAS-style separation status from distance + altitude geometry. */
+function tcasStatus(distNm: number, altFt: number): { label: string; tone: string; score: number } {
+  if (distNm <= 6 && altFt < 8000) return { label: "RESOLUTION ADVISORY", tone: "danger", score: 15 };
+  if (distNm <= 24 && altFt < 18000) return { label: "TRAFFIC ADVISORY", tone: "warn", score: 45 };
+  if (distNm <= 40) return { label: "ADVISORY", tone: "gold", score: 72 };
+  return { label: "CLEAR", tone: "ok", score: 95 };
+}
+
+function aircraftDeck(tel: SkyTelemetry, callsign: string): string {
+  const norm = callsign.replace(/[^A-Z0-9]/gi, "").toUpperCase();
+  const ac = tel.aircraft.list.find((a) => a.callsign.replace(/[^A-Z0-9]/gi, "").toUpperCase() === norm)
+    ?? tel.aircraft.list.find((a) => a.callsign.replace(/[^A-Z0-9]/gi, "").toUpperCase().startsWith(norm))
+    ?? null;
+  /* unknown callsign — nearest contact stands in, clearly labelled */
+  const target = ac ?? tel.aircraft.list[0] ?? null;
+  if (!target) {
+    return [
+      `root = CockpitDeck(${q(`Target Lock — ${norm}`)}, ${q(
+        `No live ADS-B contacts over ${tel.sector.name} right now — the feed is offline or the airspace is quiet.`,
+      )}, "aircraft", ${q(tel.sector.id)}, [banner, actions])`,
+      `banner = MasterCautionBanner("CAUTION", 30, "No contacts on scope", "ADS-B feed returned zero aircraft for this sector.", "RDR")`,
+      ...commonActions(tel.sector.id),
+      "",
+    ].join("\n");
+  }
+  const exact = ac !== null;
+  const sep = tcasStatus(target.distNm, target.altFt);
+  return [
+    `root = CockpitDeck(${q(`Target Lock — ${target.callsign} · ${tel.sector.id}`)}, ${q(
+      exact
+        ? `Live ADS-B target lock on ${target.callsign} over ${tel.sector.name} — position, speed and TCAS separation computed from the real feed.`
+        : `${norm} is not on the live ${tel.sector.id} scope — showing nearest live contact ${target.callsign} instead.`,
+    )}, "aircraft", ${q(tel.sector.id)}, [banner, strip, lockcard, radar, actions])`,
+    `banner = MasterCautionBanner(${q(sep.tone === "danger" ? "NO-GO" : sep.tone === "warn" ? "CAUTION" : "GO")}, ${sep.score}, ${q(
+      `${target.callsign} · TCAS ${sep.label}`,
+    )}, ${q(
+      `${target.type} at ${target.altFt.toLocaleString()} ft, ${Math.round(target.gsKt)} kt — ${target.distNm} nm bearing ${target.bearingDeg}° from the ${tel.sector.id} launchpad.`,
+    )}, "RDR")`,
+    ...stripStatements(tel),
+    `lockcard = AircraftLockCard(${q(target.callsign)}, ${q(target.type)}, ${target.altFt}, ${Math.round(target.gsKt)}, ${Math.round(target.trackDeg)}, ${target.distNm}, ${target.bearingDeg}, ${q(sep.label)}, ${q(sep.tone)}, ${q(exact ? "LOCKED" : "NEAREST")}, ${q(tel.sector.id)})`,
+    radarStatement(tel),
+    ...commonActions(tel.sector.id),
+    "",
+  ].join("\n");
+}
+
+function skypassDeck(tel: SkyTelemetry, focus?: string | null): string {
+  const allPasses = tel.passes.slice(0, 8);
+  /* a focused spacecraft (clicked on the globe) still shows every pass but
+     leads with its own — the table order makes the focus unmistakable */
+  const focusRe = focus ? new RegExp(focus === "CSS" ? "TIANHE|CSS" : "ZARYA|ISS", "i") : null;
+  const passes = focusRe
+    ? [...allPasses].sort((a, b) => Number(focusRe.test(b.satellite)) - Number(focusRe.test(a.satellite)))
+    : allPasses;
   const domeJson = JSON.stringify(
     passes.map((p) => ({
       n: p.satellite,
@@ -242,8 +356,10 @@ function skypassDeck(tel: SkyTelemetry): string {
   })();
   const visible = passes.filter((p) => p.visible).length;
   return [
-    `root = CockpitDeck(${q(`Orbital SkyPass — ${tel.sector.id}`)}, ${q(
-      `Real SGP4-computed passes over ${tel.sector.name} — ${visible} naked-eye visible in the next 48 hours.`,
+    `root = CockpitDeck(${q(focus ? `Orbital SkyPass — ${focus} Focus` : `Orbital SkyPass — ${tel.sector.id}`)}, ${q(
+      focus
+        ? `${focus === "CSS" ? "Tiangong (CSS Tianhe)" : "ISS (Zarya)"} acquired — live SGP4 propagation over ${tel.sector.name}, passes sorted with ${focus} first.`
+        : `Real SGP4-computed passes over ${tel.sector.name} — ${visible} naked-eye visible in the next 48 hours.`,
     )}, "skypass", ${q(tel.sector.id)}, [banner, globe, dome, table, actions])`,
     `banner = MasterCautionBanner(${q(visible > 0 ? "GO" : "CAUTION")}, ${visible > 0 ? 90 : 45}, ${q(
       visible > 0 ? `${visible} visible pass${visible === 1 ? "" : "es"} coming` : "No naked-eye passes in 48h",
@@ -294,11 +410,13 @@ export function synthesize(input: SynthesizeInput): { intent: Intent; program: s
   const tel = input.telemetry;
   switch (intent) {
     case "dispatch":
-      return { intent, program: dispatchDeck(tel) };
+      return { intent, program: dispatchDeck(tel, extractMission(input.prompt), input.prompt) };
     case "skypass":
-      return { intent, program: skypassDeck(tel) };
+      return { intent, program: skypassDeck(tel, extractSpacecraft(input.prompt)) };
     case "radar":
       return { intent, program: radarDeck(tel) };
+    case "aircraft":
+      return { intent, program: aircraftDeck(tel, extractCallsign(input.prompt) ?? "") };
     default:
       return { intent: "hud", program: hudDeck(tel) };
   }

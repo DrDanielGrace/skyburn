@@ -81,3 +81,61 @@ export function playMasterCautionAlarm(): void {
   note(680, 0.2, 0.16, 0.1, "sawtooth");
   note(520, 0.42, 0.3, 0.11, "sawtooth");
 }
+
+/* ------------------------------------------------------------------ */
+/* Cockpit voice callouts — TCAS / GPWS style spoken annunciations      */
+/* via window.speechSynthesis. Zero assets, gracefully no-ops when      */
+/* unsupported or muted; stale utterances are cancelled so the voice    */
+/* never queues up lag behind fast events.                              */
+/* ------------------------------------------------------------------ */
+
+export type CalloutUrgency = "advisory" | "caution" | "warning";
+
+export function speakCallout(phrase: string, urgency: CalloutUrgency = "advisory"): void {
+  if (!enabled) return;
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+  try {
+    const synth = window.speechSynthesis;
+    synth.cancel(); /* never queue stale callouts — latest wins */
+    const u = new SpeechSynthesisUtterance(phrase);
+    u.rate = urgency === "warning" ? 1.16 : 1.08;
+    u.pitch = urgency === "warning" ? 0.82 : 0.95;
+    u.volume = urgency === "advisory" ? 0.9 : 1;
+    synth.speak(u);
+  } catch {
+    /* speech unsupported — tones still carry the cockpit */
+  }
+}
+
+/** Thin orbital ping pair — satellite acquire. */
+export function playOrbitalPing(): void {
+  note(1567.98, 0, 0.11, 0.06, "sine"); /* G6 */
+  note(2093, 0.14, 0.22, 0.05, "sine"); /* C7 */
+}
+
+/** TCAS traffic advisory — radar-warning warble + voice. */
+export function playTrafficAdvisory(): void {
+  note(880, 0, 0.09, 0.09, "square");
+  note(660, 0.11, 0.09, 0.09, "square");
+  note(880, 0.22, 0.09, 0.09, "square");
+  speakCallout("Traffic, traffic", "caution");
+}
+
+/** GPWS abort — dual whoop escalation + voice. */
+export function playAirspaceAbort(): void {
+  note(540, 0, 0.18, 0.11, "sawtooth", 760);
+  note(540, 0.26, 0.18, 0.11, "sawtooth", 760);
+  speakCallout("Abort. Airspace violation.", "warning");
+}
+
+/** Clearance granted — ascending triad + voice. */
+export function playClearanceGranted(): void {
+  playClearanceChime();
+  speakCallout("Clearance granted", "advisory");
+}
+
+/** ISS acquired — orbital ping + voice. */
+export function playIssAcquired(spacecraft = "ISS"): void {
+  playOrbitalPing();
+  speakCallout(`${spacecraft} acquired`, "advisory");
+}

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createParser } from "@openuidev/lang-core";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { detectIntent, detectSector, synthesize } from "../server/synthesizer.js";
+import { detectIntent, detectSector, extractCallsign, extractMission, synthesize } from "../server/synthesizer.js";
 import { safeHttpsUrl } from "../src/lib/url.js";
 import type { SkyTelemetry } from "../server/aerospace.js";
 
@@ -185,5 +185,83 @@ describe("OpenUI Lang injection & URL safety", () => {
     expect(safeHttpsUrl("//evil.example")).toBeNull();
     expect(safeHttpsUrl("not a url")).toBeNull();
     expect(safeHttpsUrl("https://www.celestrak.org/x")).toBe("https://www.celestrak.org/x");
+  });
+});
+
+
+describe("aircraft target-lock intent + extraction", () => {
+  it('"Lock onto BAW45C" routes to the aircraft intent', () => {
+    expect(detectIntent("Lock onto BAW45C")).toBe("aircraft");
+    expect(detectIntent("track DLH123")).toBe("aircraft");
+  });
+
+  it("aircraft deck parses with 0 errors and locks the exact live callsign", () => {
+    const { intent, program } = synthesize({ prompt: "Lock onto live aircraft BAW45C in LOS", telemetry });
+    expect(intent).toBe("aircraft");
+    expectCleanParse(program, "aircraft");
+    expect(program).toContain("AircraftLockCard(");
+    expect(program).toContain("BAW45C");
+    expect(program).toContain('"LOCKED"');
+    /* real telemetry values flow into the readout */
+    expect(program).toContain("35000");
+    expect(program).toContain("12.4");
+  });
+
+  it("unknown callsigns fall back to the nearest contact, clearly labelled", () => {
+    const { program } = synthesize({ prompt: "lock onto XZZ99", telemetry });
+    expect(program).toContain('"NEAREST"');
+    expectCleanParse(program, "aircraft-nearest");
+  });
+
+  it("TCAS separation status escalates for close low traffic", () => {
+    /* DLH123: 20.1 nm at 8000 ft → TRAFFIC ADVISORY */
+    const { program } = synthesize({ prompt: "track DLH123", telemetry });
+    expect(program).toContain("TRAFFIC ADVISORY");
+    /* QFA7: 44.2 nm high → CLEAR */
+    const far = synthesize({ prompt: "track QFA7", telemetry });
+    expect(far.program).toContain("CLEAR");
+  });
+});
+
+describe("mission parameter extraction seeds reactive sliders", () => {
+  it('"8 km distance, 1.5 kg payload, 30 km/h wind" seeds exact values', () => {
+    const { program } = synthesize({ prompt: "Plan a drone mission — 8 km distance, 1.5 kg payload, 30 km/h wind", telemetry });
+    expectCleanParse(program, "dispatch-custom");
+    expect(program).toContain("$distance = 8");
+    expect(program).toContain("$payload = 1500");
+    expect(program).toContain("$wind = 30");
+    expect(program).toContain("seeded with your exact mission parameters");
+  });
+
+  it("grams and watt-hours parse cleanly", () => {
+    const { program } = synthesize({ prompt: "drone survey 12 km with 900g payload and 260 wh battery", telemetry });
+    expect(program).toContain("$payload = 900");
+    expect(program).toContain("$battery = 260");
+    expect(program).toContain("$distance = 12");
+  });
+
+  it("prompts with no mission numbers keep the defaults", () => {
+    const { program } = synthesize({ prompt: "open the drone dispatch console", telemetry });
+    expect(program).toContain("$distance = 8");
+    expect(program).toContain("$payload = 600");
+    expect(program).not.toContain("seeded with your exact mission");
+  });
+});
+
+describe("spacecraft focus extraction", () => {
+  it("Tiangong prompts produce a CSS-focused skypass deck", () => {
+    const { intent, program } = synthesize({ prompt: "Track the Tiangong CSS station — focused orbital pass", telemetry });
+    expect(intent).toBe("skypass");
+    expect(program).toContain("CSS Focus");
+    expect(program).toContain("Tiangong");
+    expectCleanParse(program, "skypass-css");
+  });
+
+  it("ISS prompts produce an ISS-focused deck with ISS passes first", () => {
+    const { program } = synthesize({ prompt: "Track the ISS — focused orbital pass deck", telemetry });
+    expect(program).toContain("ISS Focus");
+    /* the first PassRow definition must belong to the ISS */
+    const firstRow = program.indexOf("p0 = PassRow(");
+    expect(program.slice(firstRow, firstRow + 80)).toContain("ISS");
   });
 });

@@ -2,7 +2,7 @@
   "root": "CockpitDeck",
   "components": {
     "CockpitDeck": {
-      "signature": "CockpitDeck(title: string, subtitle: string, mode: \"hud\" | \"dispatch\" | \"skypass\" | \"radar\", sector: string, children: (MasterCautionBanner | TelemetryStrip | TacticalRadarCanvas | ArtificialHorizonPFD | OrbitalGlobe3D | DroneDispatchWorkbench | PolarSkyDome | PassTable | TrafficTable | CockpitActionBar | TextBlock)[])",
+      "signature": "CockpitDeck(title: string, subtitle: string, mode: \"hud\" | \"dispatch\" | \"skypass\" | \"radar\" | \"aircraft\", sector: string, children: (MasterCautionBanner | TelemetryStrip | TacticalRadarCanvas | ArtificialHorizonPFD | OrbitalGlobe3D | AircraftLockCard | DroneDispatchWorkbench | PolarSkyDome | PassTable | TrafficTable | CockpitActionBar | TextBlock)[])",
       "description": "Root cockpit container for every SkyBurn screen. Always the program's root component."
     },
     "MasterCautionBanner": {
@@ -28,6 +28,10 @@
     "OrbitalGlobe3D": {
       "signature": "OrbitalGlobe3D(sectorName: string, sectorLat: number, sectorLon: number, sectorId: string, satsJson: string)",
       "description": "Interactive 60fps canvas 3D Earth — atmosphere limb, graticule, stylized continents, drag-to-rotate + auto-rotation, live SGP4 ground tracks and sector line-of-sight ring."
+    },
+    "AircraftLockCard": {
+      "signature": "AircraftLockCard(callsign: string, type: string, altFt: number, gsKt: number, hdgDeg: number, distNm: number, bearingDeg: number, tcas: string, tcasTone: string, lockState: string, sectorId: string)",
+      "description": "Target-lock readout for one live ADS-B aircraft — callsign, type, altitude, groundspeed, heading, haversine distance & bearing from launchpad, and TCAS separation status."
     },
     "DroneDispatchWorkbench": {
       "signature": "DroneDispatchWorkbench(sectorId: string, sectorName: string, distance: $binding<number>, payload: $binding<number>, wind: $binding<number>, altitude: $binding<number>, battery: $binding<number>, reserve: $binding<number>, cruiseKmh: number, headingDeg: number, windDirDeg: number, gustsKmh: number)",
@@ -98,7 +102,8 @@
         "PassTable",
         "PassRow",
         "TrafficTable",
-        "TrafficRow"
+        "TrafficRow",
+        "AircraftLockCard"
       ]
     },
     {
@@ -121,6 +126,14 @@
     "ExportFlightPlan": {
       "signature": "ExportFlightPlan(format: string)",
       "description": "Download the current dispatch mission parameters as a JSON flight plan."
+    },
+    "LockAircraft": {
+      "signature": "LockAircraft(callsign: string)",
+      "description": "Lock onto a live ADS-B aircraft by callsign — streams the target-lock deck with live position, speed and TCAS separation."
+    },
+    "FocusSatellite": {
+      "signature": "FocusSatellite(name: string)",
+      "description": "Focus the orbital SkyPass deck on one spacecraft (ISS or CSS/Tiangong)."
     }
   },
   "schema": {
@@ -147,6 +160,9 @@
       },
       "OrbitalGlobe3D": {
         "$ref": "#/$defs/OrbitalGlobe3D"
+      },
+      "AircraftLockCard": {
+        "$ref": "#/$defs/AircraftLockCard"
       },
       "DroneDispatchWorkbench": {
         "$ref": "#/$defs/DroneDispatchWorkbench"
@@ -184,6 +200,7 @@
       "TacticalRadarCanvas",
       "ArtificialHorizonPFD",
       "OrbitalGlobe3D",
+      "AircraftLockCard",
       "DroneDispatchWorkbench",
       "PolarSkyDome",
       "PassTable",
@@ -211,7 +228,8 @@
               "hud",
               "dispatch",
               "skypass",
-              "radar"
+              "radar",
+              "aircraft"
             ]
           },
           "sector": {
@@ -235,6 +253,9 @@
                 },
                 {
                   "$ref": "#/$defs/OrbitalGlobe3D"
+                },
+                {
+                  "$ref": "#/$defs/AircraftLockCard"
                 },
                 {
                   "$ref": "#/$defs/DroneDispatchWorkbench"
@@ -446,6 +467,59 @@
         ],
         "additionalProperties": false,
         "description": "Interactive 60fps canvas 3D Earth — atmosphere limb, graticule, stylized continents, drag-to-rotate + auto-rotation, live SGP4 ground tracks and sector line-of-sight ring."
+      },
+      "AircraftLockCard": {
+        "type": "object",
+        "properties": {
+          "callsign": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "altFt": {
+            "type": "number"
+          },
+          "gsKt": {
+            "type": "number"
+          },
+          "hdgDeg": {
+            "type": "number"
+          },
+          "distNm": {
+            "type": "number"
+          },
+          "bearingDeg": {
+            "type": "number"
+          },
+          "tcas": {
+            "type": "string"
+          },
+          "tcasTone": {
+            "type": "string"
+          },
+          "lockState": {
+            "type": "string"
+          },
+          "sectorId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "callsign",
+          "type",
+          "altFt",
+          "gsKt",
+          "hdgDeg",
+          "distNm",
+          "bearingDeg",
+          "tcas",
+          "tcasTone",
+          "lockState",
+          "sectorId"
+        ],
+        "additionalProperties": false,
+        "description": "Target-lock readout for one live ADS-B aircraft — callsign, type, altitude, groundspeed, heading, haversine distance & bearing from launchpad, and TCAS separation status."
       },
       "DroneDispatchWorkbench": {
         "type": "object",
@@ -796,6 +870,36 @@
           },
           "required": [
             "format"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "LockAircraft": {
+        "description": "Lock onto a live ADS-B aircraft by callsign — streams the target-lock deck with live position, speed and TCAS separation.",
+        "params": {
+          "type": "object",
+          "properties": {
+            "callsign": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "callsign"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "FocusSatellite": {
+        "description": "Focus the orbital SkyPass deck on one spacecraft (ISS or CSS/Tiangong).",
+        "params": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
           ],
           "additionalProperties": false
         }

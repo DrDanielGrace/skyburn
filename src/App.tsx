@@ -7,7 +7,7 @@ import {
 } from "@openuidev/react-lang";
 import { skyLibrary } from "./lib/openui";
 import { safeHttpsUrl } from "./lib/url";
-import { isAudioEnabled, playSwitchClick, setAudioEnabled } from "./lib/audio";
+import { isAudioEnabled, playIssAcquired, playSwitchClick, playTrafficAdvisory, setAudioEnabled } from "./lib/audio";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -352,6 +352,41 @@ function highlightProgram(src: string | null): React.ReactNode {
 }
 
 /* ------------------------------------------------------------------ */
+/* Burn The Chat — wall-of-text comparison                             */
+/* ------------------------------------------------------------------ */
+
+const SKY_WALL: string[] = [
+  "As an AI language model, I do not have real-time access to live airspace radar, METAR gusts, or current SGP4 orbital elements, so I cannot tell you where the ISS is right now or which aircraft are actually overhead. For live flight tracking, you could try a website like Flightradar24, and for satellite passes perhaps a dedicated tracking app. Please consult your local air traffic control authority for anything safety-critical.",
+  "Regarding your drone mission: in general, drone operations are subject to regulations that vary by jurisdiction. You may need a license, insurance, or airspace authorization depending on weight, altitude, and proximity to airports. Wind speed and gusts can affect battery consumption, so it's wise to plan conservatively. I can't compute your specific energy budget or reserve margins here, but there are online calculators that may help.",
+  "If you're interested in satellite visibility: the ISS is sometimes visible to the naked eye shortly after sunset or before sunrise, when the observer is in darkness but the station is still sunlit. Exact times depend on your location and the current orbital elements, which change due to atmospheric drag. I would recommend checking a pass prediction service for precise times, as any numbers I gave you would be approximate at best and possibly outdated.",
+  "In summary: verify everything with official sources, respect local regulations, and remember that I cannot access live data feeds. Nothing in this message should be relied upon for actual flight operations. Is there anything else you'd like me to describe in general terms?",
+];
+
+function SkyWallOfText({ prompt, onBurn }: { prompt: string; onBurn: () => void }) {
+  return (
+    <div className="sb-wallcard">
+      <div className="sb-wallcard-head">
+        <span className="sb-wallcard-logo">◍ Typical AI Chatbot</span>
+        <span className="sb-badge sb-badge-danger">verbose · 0 live facts</span>
+      </div>
+      <div className="sb-wallcard-user mono">{prompt || "Where is the ISS right now?"}</div>
+      {SKY_WALL.map((para, i) => (
+        <p key={i} className="sb-wallcard-para">{para}</p>
+      ))}
+      <div className="sb-wallcard-sugg">
+        {["Tell me more", "Summarize that", "Regenerate", "Write as poem"].map((x) => (
+          <button key={x} className="sb-wallcard-chip" disabled>{x}</button>
+        ))}
+      </div>
+      <button className="sb-burn-cta" onClick={onBurn}>
+        🔥 Burn This Wall of Text → Boot Live Cockpit
+      </button>
+      <p className="sb-note">Same prompt. Zero disclaimers. Live ADS-B, SGP4 orbits and gusts — streamed as OpenUI Lang.</p>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* App                                                                 */
 /* ------------------------------------------------------------------ */
 
@@ -368,9 +403,13 @@ export default function App() {
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [audioOn, setAudioOn] = useState(isAudioEnabled);
   const [toast, setToast] = useState<string | null>(null);
+  const [compare, setCompare] = useState<"openui" | "chat">("openui");
   const abortRef = useRef<AbortController | null>(null);
   const sectorRef = useRef(sector);
   sectorRef.current = sector;
+  const rootJsonLenRef = useRef(0);
+  const lastStreamBodyRef = useRef<Record<string, unknown>>({ prompt: SCENARIOS[0].prompt, scenario: SCENARIOS[0].id });
+  const lastChipRef = useRef<string | undefined>(SCENARIOS[0].id);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -392,6 +431,9 @@ export default function App() {
       const ac = new AbortController();
       abortRef.current = ac;
       setIsStreaming(true);
+      setCompare("openui");
+      lastStreamBodyRef.current = body;
+      lastChipRef.current = chip;
       if (chip !== undefined) setActiveChip(chip);
       setResponse(null);
       setParseStats({ statements: 0, errors: 0, unresolved: 0 });
@@ -502,6 +544,21 @@ export default function App() {
         } else if (["hud", "dispatch", "skypass", "radar"].includes(raw)) {
           switchSector(sectorRef.current, raw);
         }
+      } else if (type === "LockAircraft") {
+        const cs = String(params.callsign ?? "").toUpperCase();
+        if (cs) {
+          playTrafficAdvisory();
+          setCompare("openui");
+          void runStream({ prompt: `Lock onto live aircraft ${cs} in ${sectorRef.current}`, scenario: "aircraft" }, undefined);
+        }
+      } else if (type === "FocusSatellite") {
+        const nm = String(params.name ?? "ISS").toUpperCase();
+        playIssAcquired(nm === "CSS" ? "Tiangong" : "ISS");
+        setCompare("openui");
+        void runStream(
+          { prompt: nm === "CSS" ? "Track the Tiangong CSS station — focused orbital pass deck" : "Track the ISS — focused orbital pass deck", scenario: "skypass" },
+          "skypass",
+        );
       } else if (type === "ExportTlePack") {
         void exportTle(String(params.sectorId ?? sectorRef.current));
       } else if (type === "ExportFlightPlan") {
@@ -520,6 +577,11 @@ export default function App() {
 
   const onParseResult = useCallback((result: ParseResult | null) => {
     if (!result) return;
+    if (result.root) {
+      try {
+        rootJsonLenRef.current = JSON.stringify(result.root).length;
+      } catch { /* circular guard */ }
+    }
     setParseStats({
       statements: result.meta.statementCount,
       errors: result.meta.errors.length,
@@ -531,7 +593,11 @@ export default function App() {
 
   const tel = telemetry;
   const iss = tel?.satellites?.[0];
-  const savings = response ? Math.max(0, Math.round((1 - response.length / (response.length * 1.85 + 160)) * 100)) : 0;
+  /* REAL token savings: tokens ≈ bytes/4 — streamed OpenUI Lang vs the JSON
+     element tree it parses into (what a JSON-protocol UI would ship). */
+  const savings = response && rootJsonLenRef.current > 0
+    ? Math.max(0, Math.round((1 - response.length / 4 / (rootJsonLenRef.current / 4)) * 100))
+    : 0;
 
   return (
     <Shell>
@@ -552,6 +618,11 @@ export default function App() {
               <span className="cg-dot" />Wind {tel?.weather ? `${Math.round(tel.weather.windKmh)} km/h` : "…"}
             </span>
             <span className="cg-pill is-gold">{mode}</span>
+            {savings > 0 ? (
+              <span className="cg-pill is-ok" title="Real measurement: streamed OpenUI Lang tokens vs the JSON element tree it parses into (tokens ≈ bytes/4)">
+                ~{savings}% fewer tokens vs JSON
+              </span>
+            ) : null}
             <button
               className={`cg-pill sb-audio${audioOn ? " is-on" : ""}`}
               onClick={() => {
@@ -561,10 +632,17 @@ export default function App() {
                 if (next) playSwitchClick();
               }}
               aria-pressed={audioOn}
-              title={audioOn ? "Mute cockpit audio" : "Enable synthesized cockpit audio"}
+              title={audioOn ? "Mute cockpit audio + voice" : "Enable synthesized cockpit audio + TCAS voice callouts"}
             >
               <span className={`sb-audio-dot${audioOn ? " on" : ""}`} />
-              {audioOn ? "🔊 Audio ON" : "🔇 Tap for Cockpit Audio"}
+              {audioOn ? "🔊 Cockpit Audio + TCAS" : "🔇 Tap for Cockpit Audio"}
+            </button>
+            <button
+              className={`cg-btn cg-btn-ghost cg-btn-sm sb-compare-toggle${compare === "chat" ? " is-burning" : ""}`}
+              onClick={() => setCompare(compare === "openui" ? "chat" : "openui")}
+              title="Toggle the wall-of-text comparison"
+            >
+              {compare === "openui" ? "Compare: Normal Chat" : "🔥 Burn The Chat"}
             </button>
             <button className="cg-btn cg-btn-ghost cg-btn-sm" onClick={() => setInspectorOpen(true)}>
               {"<>"} OpenUI Lang
@@ -644,7 +722,15 @@ export default function App() {
               streaming openui-lang · {parseStats.statements} statements · {parseStats.unresolved} pending refs
             </div>
           ) : null}
-          {response === null && !isStreaming ? (
+          {compare === "chat" ? (
+            <SkyWallOfText
+              prompt={String(lastStreamBodyRef.current.prompt ?? prompt)}
+              onBurn={() => {
+                setCompare("openui");
+                void runStream(lastStreamBodyRef.current, lastChipRef.current);
+              }}
+            />
+          ) : response === null && !isStreaming ? (
             <div className="sb-stage-empty">Composing the first deck…</div>
           ) : (
             <Renderer

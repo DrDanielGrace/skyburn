@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as satellite from "satellite.js";
 import { _internals, SECTORS, compass, getSector } from "../server/aerospace.js";
 
-const { propagateNow, computePasses, FALLBACK_TLES } = _internals;
+const { propagateNow, computePasses, FALLBACK_TLES, fetchAircraft } = _internals;
 const [issL1, issL2] = FALLBACK_TLES["ISS (ZARYA)"];
 const los = SECTORS.find((s) => s.id === "LOS")!;
 
@@ -117,5 +117,59 @@ describe("ADS-B normalization — real haversine distNm & true bearingDeg", () =
     );
     expect(list[0].distNm).toBe(42.3);
     expect(list[0].bearingDeg).toBe(78);
+  });
+});
+
+
+describe("live ADS-B failover (opendata.adsb.fi primary, adsb.lol fallback)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const sampleAc = {
+    hex: "4008ad", flight: "BAW59  ", t: "B77W", alt_baro: 35000, gs: 480,
+    mach: 0.84, track: 270, lat: 51.6, lon: -0.6, squawk: "1000",
+  };
+
+  it("parses the `aircraft` key used by opendata.adsb.fi", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ aircraft: [sampleAc] }),
+    })));
+    const r = await fetchAircraft(51.47, -0.4543);
+    expect(r.live).toBe(true);
+    expect(r.list.length).toBe(1);
+    expect(r.list[0].callsign).toBe("BAW59");
+    expect(r.list[0].altFt).toBe(35000);
+    expect(r.list[0].distNm).toBeGreaterThan(0);
+  });
+
+  it("falls back to api.adsb.lol `ac` key when the primary fails", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      calls.push(url);
+      if (url.includes("adsb.fi")) throw new Error("primary down");
+      return { ok: true, json: async () => ({ ac: [sampleAc] }) };
+    }));
+    /* fresh cache key so the 30s TTL does not mask the failover */
+    const r = await fetchAircraft(40.64, -73.78);
+    expect(r.live).toBe(true);
+    expect(r.list.length).toBe(1);
+    expect(calls.some((u) => u.includes("adsb.fi"))).toBe(true);
+    expect(calls.some((u) => u.includes("adsb.lol"))).toBe(true);
+  });
+
+  it("reports live:false only when every source fails", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("all down"); }));
+    const r = await fetchAircraft(35.55, 139.78);
+    expect(r.live).toBe(false);
+    expect(r.list).toEqual([]);
+  });
+
+  it("serves repeat polls from the 30s cache without extra fetches", async () => {
+    const fn = vi.fn(async () => ({ ok: true, json: async () => ({ aircraft: [sampleAc] }) }));
+    vi.stubGlobal("fetch", fn);
+    await fetchAircraft(6.52, 3.38);
+    const after1 = fn.mock.calls.length;
+    await fetchAircraft(6.52, 3.38);
+    expect(fn.mock.calls.length).toBe(after1);
   });
 });

@@ -322,19 +322,48 @@ function normalizeAircraft(raw: Record<string, unknown>[], lat: number, lon: num
     .slice(0, 25);
 }
 
+/* ADS-B failover chain: opendata.adsb.fi primary (same v2 shape but the
+   array lives under `aircraft`), api.adsb.lol fallback (array under `ac`).
+   A short positive/negative cache TTL keeps us far clear of 429s even when
+   the cockpit polls several sectors in quick succession. */
+const ADSB_SOURCES: { url: (lat: number, lon: number) => string }[] = [
+  { url: (lat, lon) => `https://opendata.adsb.fi/api/v2/lat/${lat}/lon/${lon}/dist/120` },
+  { url: (lat, lon) => `https://api.adsb.lol/v2/lat/${lat}/lon/${lon}/dist/120` },
+];
+const ADSB_CACHE_MS = 30_000;
+const adsbCache = new Map<string, { at: number; result: { list: Aircraft[]; live: boolean } }>();
+
+async function fetchAircraftSource(
+  source: (lat: number, lon: number) => string,
+  lat: number,
+  lon: number,
+): Promise<{ list: Aircraft[]; live: boolean }> {
+  const res = await fetch(source(lat, lon), {
+    signal: AbortSignal.timeout(7000),
+    headers: { "user-agent": "SkyBurn-Avionics/1.0" },
+  });
+  if (!res.ok) throw new Error(`http ${res.status}`);
+  const j = (await res.json()) as { ac?: Record<string, unknown>[]; aircraft?: Record<string, unknown>[] };
+  const raw = Array.isArray(j.aircraft) ? j.aircraft : Array.isArray(j.ac) ? j.ac : [];
+  return { list: normalizeAircraft(raw, lat, lon), live: true };
+}
+
 async function fetchAircraft(lat: number, lon: number): Promise<{ list: Aircraft[]; live: boolean }> {
-  try {
-    const res = await fetch(`https://api.adsb.lol/v2/lat/${lat}/lon/${lon}/dist/120`, {
-      signal: AbortSignal.timeout(7000),
-      headers: { "user-agent": "SkyBurn-Avionics/1.0" },
-    });
-    if (!res.ok) throw new Error(`http ${res.status}`);
-    const j = (await res.json()) as { ac?: Record<string, unknown>[] };
-    const list = normalizeAircraft(Array.isArray(j.ac) ? j.ac : [], lat, lon);
-    return { list, live: true };
-  } catch {
-    return { list: [], live: false };
+  const key = `${lat.toFixed(2)},${lon.toFixed(2)}`;
+  const hit = adsbCache.get(key);
+  if (hit && Date.now() - hit.at < ADSB_CACHE_MS) return hit.result;
+  for (const src of ADSB_SOURCES) {
+    try {
+      const result = await fetchAircraftSource(src.url, lat, lon);
+      adsbCache.set(key, { at: Date.now(), result });
+      return result;
+    } catch {
+      /* next source in the failover chain */
+    }
   }
+  /* failures are NOT cached — a cold-start or transient upstream blip must
+     self-heal on the very next poll instead of poisoning the cache */
+  return { list: [], live: false };
 }
 
 /* ------------------------------------------------------------------ */
@@ -447,4 +476,5 @@ export const _internals = {
   haversineNm,
   trueBearingDeg,
   normalizeAircraft,
+  fetchAircraft,
 };

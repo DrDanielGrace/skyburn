@@ -498,3 +498,76 @@ html, body, .cg-app, .cg-main, .cg-canvas { overflow-x: clip; max-width: 100vw; 
   box-shadow: var(--shadow-card); animation: sb-toast-in .22s ease;
 }
 @keyframes sb-toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+/* ---------------- Burn The Chat compare mode ---------------- */
+.sb-wallcard {
+  border: 1px solid var(--danger, #c0392b);
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(192, 57, 43, 0.06), rgba(192, 57, 43, 0.02));
+  padding: 18px 20px;
+  max-width: 760px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.sb-wallcard-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sb-wallcard-logo { font-weight: 700; opacity: 0.85; }
+.sb-wallcard-user {
+  font-size: 13px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(128, 128, 128, 0.12);
+  opacity: 0.9;
+}
+.sb-wallcard-para { font-size: 13.5px; line-height: 1.65; opacity: 0.72; margin: 0; }
+.sb-wallcard-sugg { display: flex; gap: 8px; flex-wrap: wrap; }
+.sb-wallcard-chip {
+  font-size: 12px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(128, 128, 128, 0.35);
+  background: transparent;
+  color: inherit;
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.sb-burn-cta {
+  margin-top: 6px;
+  padding: 13px 20px;
+  border-radius: 12px;
+  border: none;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  color: #fff;
+  background: linear-gradient(120deg, #c0392b, #e67e22);
+  box-shadow: 0 0 24px rgba(230, 126, 34, 0.35);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.sb-burn-cta:hover { transform: translateY(-1px); box-shadow: 0 0 36px rgba(230, 126, 34, 0.55); }
+.sb-compare-toggle.is-burning {
+  border-color: #e67e22 !important;
+  color: #e67e22 !important;
+  box-shadow: 0 0 12px rgba(230, 126, 34, 0.3);
+}
+
+/* ---------------- Aircraft target-lock card ---------------- */
+.sb-lockcard-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
+  gap: 10px;
+  margin-block: 12px 6px;
+}
+.sb-lockcard-cell {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 11px;
+  background: var(--inset, rgba(8, 14, 30, 0.4));
+  min-width: 0;
+}
+.sb-lockcard-k { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.6; margin-bottom: 3px; }
+.sb-lockcard-v { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sb-lockcard-type { font-size: 13px; opacity: 0.55; font-weight: 400; margin-inline-start: 8px; }
+.sb-badge-warn { color: var(--warn, #ffb020); border-color: var(--warn, #ffb020); }
+.sb-badge-gold { color: var(--gold, #ffd466); border-color: var(--gold, #ffd466); }

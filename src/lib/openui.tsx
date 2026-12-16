@@ -12,7 +12,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod/v4";
 import { safeHttpsUrl } from "./url";
-import { playClearanceChime, playMasterCautionAlarm, playRadarPing, playTargetLock } from "./audio";
+import { playAirspaceAbort, playClearanceGranted, playRadarPing, playTargetLock, playTrafficAdvisory } from "./audio";
 
 const API = "/api/openui/skyburn";
 
@@ -47,6 +47,23 @@ const ExportFlightPlan = defineAction({
   description: "Download the current dispatch mission parameters as a JSON flight plan.",
   params: z.object({
     format: z.string().describe("'json'"),
+  }),
+});
+
+const LockAircraft = defineAction({
+  name: "LockAircraft",
+  description:
+    "Lock onto a live ADS-B aircraft by callsign — streams the target-lock deck with live position, speed and TCAS separation.",
+  params: z.object({
+    callsign: z.string().describe("Aircraft callsign, e.g. BAW59"),
+  }),
+});
+
+const FocusSatellite = defineAction({
+  name: "FocusSatellite",
+  description: "Focus the orbital SkyPass deck on one spacecraft (ISS or CSS/Tiangong).",
+  params: z.object({
+    name: z.string().describe("Spacecraft name fragment, e.g. ISS or CSS"),
   }),
 });
 
@@ -201,6 +218,8 @@ const TacticalRadarCanvas = defineComponent({
   component: ({ props, bindSource }) => {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const [locked, setLocked] = useState<RadarTarget | null>(null);
+    const triggerAction = useTriggerAction();
+    const hoverRef = useRef<{ x: number; y: number } | null>(null);
     const targets = useMemo<RadarTargets>(() => {
       try {
         const j = JSON.parse(props.targetsJson);
@@ -383,6 +402,35 @@ const TacticalRadarCanvas = defineComponent({
         ctx.font = "9px 'JetBrains Mono', monospace";
         ctx.fillText(`WIND ${Math.round(props.windKmh)}`, wx - 16, wy + 22);
 
+        /* hover reticle ring — crisp target-acquire feedback */
+        const hov = hoverRef.current;
+        if (hov) {
+          let hb: { x: number; y: number; t: RadarTarget } | null = null;
+          let hd = 16;
+          for (const b of blipPos) {
+            const d = Math.hypot(b.x - hov.x, b.y - hov.y);
+            if (d < hd) { hd = d; hb = b; }
+          }
+          if (hb) {
+            ctx.strokeStyle = cGold;
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.arc(hb.x, hb.y, 9, 0, Math.PI * 2);
+            ctx.stroke();
+            for (const a of [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2]) {
+              ctx.beginPath();
+              ctx.moveTo(hb.x + Math.cos(a) * 12, hb.y + Math.sin(a) * 12);
+              ctx.lineTo(hb.x + Math.cos(a) * 17, hb.y + Math.sin(a) * 17);
+              ctx.stroke();
+            }
+            canvas.style.cursor = "pointer";
+          } else {
+            canvas.style.cursor = "crosshair";
+          }
+        } else {
+          canvas.style.cursor = "crosshair";
+        }
+
         /* blip hit positions for click detection */
         (canvas as unknown as { _blips: { x: number; y: number; t: RadarTarget }[] })._blips = blipPos;
         /* sweep angle text */
@@ -413,8 +461,23 @@ const TacticalRadarCanvas = defineComponent({
         }
       }
       setLocked(best);
-      if (best) playTargetLock();
+      if (best) {
+        playTargetLock();
+        /* stream the full target-lock deck for this exact live aircraft */
+        void triggerAction(`Lock onto live aircraft ${best.cs}`, undefined, {
+          type: "LockAircraft",
+          params: { callsign: best.cs },
+        });
+      }
     };
+
+    const onHover = (ev: React.MouseEvent<HTMLCanvasElement>) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      hoverRef.current = { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
+    };
+    const clearHover = () => { hoverRef.current = null; };
 
     return (
       <div className="sb-card sb-radar" {...bindSource?.()}>
@@ -427,7 +490,7 @@ const TacticalRadarCanvas = defineComponent({
             {targets.aircraft.length ? "LIVE SWEEP" : "NO CONTACTS"}
           </span>
         </div>
-        <canvas ref={canvasRef} className="sb-radar-canvas" onClick={onClick} aria-label="ADS-B radar scope" />
+        <canvas ref={canvasRef} className="sb-radar-canvas" onClick={onClick} onMouseMove={onHover} onMouseLeave={clearHover} aria-label="ADS-B radar scope" />
         {locked ? (
           <div className="sb-radar-lock mono">
             <span className="sb-lock-cs">{locked.cs}</span>
@@ -735,8 +798,19 @@ const DroneDispatchWorkbench = defineComponent({
           reason: j.reason,
           release: j.release,
         });
-        if (r.ok && j.ok) playClearanceChime();
-        else if (r.status === 403) playMasterCautionAlarm();
+        if (r.ok && j.ok) {
+          playClearanceGranted();
+        } else if (r.status === 403) {
+          /* GPWS chain: traffic advisory first when airspace proximity is
+             the blocking gate, then the abort callout on top. */
+          const airspaceBlocked = Array.isArray(j.gates) && j.gates.some((g: { gate: number; result: string }) => g.gate === 4 && g.result === "blocked");
+          if (airspaceBlocked) {
+            playTrafficAdvisory();
+            window.setTimeout(() => playAirspaceAbort(), 1500);
+          } else {
+            playAirspaceAbort();
+          }
+        }
       } catch {
         setOutcome({ ok: false, status: 0, code: "NETWORK", reason: "dispatch endpoint unreachable" });
       } finally {
@@ -963,6 +1037,65 @@ function polarPt(azDeg: number, elDeg: number, R: number): [number, number] {
   return [Math.cos(a) * r, Math.sin(a) * r];
 }
 
+/* AircraftLockCard — live target-lock readout for one ADS-B contact    */
+/* ------------------------------------------------------------------ */
+
+const AircraftLockCard = defineComponent({
+  name: "AircraftLockCard",
+  description:
+    "Target-lock readout for one live ADS-B aircraft — callsign, type, altitude, groundspeed, heading, haversine distance & bearing from launchpad, and TCAS separation status.",
+  props: z.object({
+    callsign: z.string().describe("Live aircraft callsign"),
+    type: z.string().describe("Aircraft type / model"),
+    altFt: z.number().describe("Barometric altitude feet"),
+    gsKt: z.number().describe("Groundspeed knots"),
+    hdgDeg: z.number().describe("True track heading degrees"),
+    distNm: z.number().describe("Haversine distance from launchpad, nautical miles"),
+    bearingDeg: z.number().describe("True bearing from launchpad degrees"),
+    tcas: z.string().describe("TCAS separation status label"),
+    tcasTone: z.string().describe("TCAS tone: ok / gold / warn / danger"),
+    lockState: z.string().describe("LOCKED or NEAREST fallback"),
+    sectorId: z.string().describe("Sector id"),
+  }),
+  component: ({ props, bindSource }) => {
+    const tone = props.tcasTone === "danger" ? "sb-badge-danger" : props.tcasTone === "warn" ? "sb-badge-warn" : props.tcasTone === "gold" ? "sb-badge-gold" : "sb-badge-ok";
+    const rows: [string, string][] = [
+      ["Altitude", `${props.altFt.toLocaleString()} ft`],
+      ["Groundspeed", `${props.gsKt} kt`],
+      ["Heading", `${props.hdgDeg}° true`],
+      ["Distance", `${props.distNm} nm`],
+      ["Bearing", `${props.bearingDeg}° from pad`],
+      ["Sector", props.sectorId],
+    ];
+    return (
+      <section className="sb-card sb-lockcard" {...bindSource?.()}>
+        <div className="sb-card-head">
+          <div>
+            <div className="sb-card-eyebrow">ADS-B target lock · live feed</div>
+            <h3 className="sb-card-title mono">{props.callsign} <span className="sb-lockcard-type">{props.type}</span></h3>
+          </div>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <span className={`sb-badge ${tone}`}>TCAS {props.tcas}</span>
+            <span className="sb-badge sb-badge-accent">{props.lockState}</span>
+          </div>
+        </div>
+        <div className="sb-lockcard-grid">
+          {rows.map(([k, v]) => (
+            <div key={k} className="sb-lockcard-cell">
+              <div className="sb-lockcard-k">{k}</div>
+              <div className="sb-lockcard-v mono">{v}</div>
+            </div>
+          ))}
+        </div>
+        <p className="sb-note">
+          Position, distance and bearing computed server-side from the live api.adsb.lol feed — true haversine
+          against the {props.sectorId} launchpad, refreshed on every re-stream.
+        </p>
+      </section>
+    );
+  },
+});
+
 const PolarSkyDome = defineComponent({
   name: "PolarSkyDome",
   description:
@@ -1098,8 +1231,10 @@ const OrbitalGlobe3D = defineComponent({
   component: ({ props, bindSource }) => {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const dragRef = useRef<{ x: number; y: number } | null>(null);
+    const downRef = useRef<{ x: number; y: number } | null>(null);
     const rotRef = useRef({ y: 0.6, tilt: -0.38 });
     const [dragging, setDragging] = useState(false);
+    const triggerAction = useTriggerAction();
 
     const sats = useMemo<GlobeSat[]>(() => {
       try {
@@ -1241,6 +1376,9 @@ const OrbitalGlobe3D = defineComponent({
         ctx.setLineDash([3, 4]);
         poly(horizonRing, true, "rgba(52,211,153,0.5)");
         ctx.setLineDash([]);
+        /* clickable hit positions — cities + spacecraft markers */
+        const hits: { x: number; y: number; r: number; kind: "city" | "sat"; id: string }[] = [];
+
         /* all four sector city pins — active pad emerald + pulse */
         for (const city of CITY_PINS) {
           const isActive = city.id === props.sectorId;
@@ -1271,6 +1409,7 @@ const OrbitalGlobe3D = defineComponent({
             ctx.fillStyle = cMuted;
             ctx.fillText(city.id, p.x + 7, p.y - 5);
           }
+          hits.push({ x: p.x, y: p.y, r: 14, kind: "city", id: city.id });
         }
 
         /* live SGP4 ground tracks + satellite markers */
@@ -1314,13 +1453,16 @@ const OrbitalGlobe3D = defineComponent({
             ctx.font = "9px 'JetBrains Mono', monospace";
             ctx.fillStyle = col;
             ctx.fillText(`${s.name.split(" ")[0]} ${Math.round(s.altKm)}km`, m.x + 9, m.y - 7);
+            hits.push({ x: m.x, y: m.y, r: 16, kind: "sat", id: s.name });
           }
         }
+
+        (canvas as unknown as { _hits: typeof hits })._hits = hits;
 
         /* caption */
         ctx.fillStyle = cMuted;
         ctx.font = "9px 'JetBrains Mono', monospace";
-        ctx.fillText(dragging ? "ROTATING" : "drag globe to rotate · live SGP4", cx - R, cy + R + 12);
+        ctx.fillText(dragging ? "ROTATING" : "drag to rotate · click a satellite or city", cx - R, cy + R + 12);
         ctx.textAlign = "right";
         ctx.fillStyle = cMuted;
         ctx.fillText(`${sats.length} SATS`, cx + R, cy + R + 12);
@@ -1335,6 +1477,7 @@ const OrbitalGlobe3D = defineComponent({
     const onPointerDown = (ev: React.PointerEvent<HTMLCanvasElement>) => {
       ev.currentTarget.setPointerCapture(ev.pointerId);
       dragRef.current = { x: ev.clientX, y: ev.clientY };
+      downRef.current = { x: ev.clientX, y: ev.clientY };
       setDragging(true);
     };
     const onPointerMove = (ev: React.PointerEvent<HTMLCanvasElement>) => {
@@ -1344,9 +1487,40 @@ const OrbitalGlobe3D = defineComponent({
       rotRef.current.tilt = clamp(rotRef.current.tilt + (ev.clientY - d.y) * 0.004, -1.1, 1.1);
       dragRef.current = { x: ev.clientX, y: ev.clientY };
     };
-    const endDrag = () => {
+    const endDrag = (ev?: React.PointerEvent<HTMLCanvasElement>) => {
+      /* quick click/tap (<6px travel) hit-tests spacecraft + city pins —
+         a real drag only rotates the planet */
+      const down = downRef.current;
       dragRef.current = null;
+      downRef.current = null;
       setDragging(false);
+      if (!down || !ev || !canvasRef.current) return;
+      const moved = Math.hypot(ev.clientX - down.x, ev.clientY - down.y);
+      if (moved >= 6) return;
+      const canvas = canvasRef.current;
+      const rect = canvas.getBoundingClientRect();
+      const x = ev.clientX - rect.left;
+      const y = ev.clientY - rect.top;
+      const hits = (canvas as unknown as { _hits?: { x: number; y: number; r: number; kind: "city" | "sat"; id: string }[] })._hits ?? [];
+      let best: (typeof hits)[number] | null = null;
+      let bestD = Infinity;
+      for (const h of hits) {
+        const d = Math.hypot(h.x - x, h.y - y);
+        if (d < h.r && d < bestD) { bestD = d; best = h; }
+      }
+      if (!best) return;
+      if (best.kind === "sat") {
+        const short = /ISS|ZARYA/i.test(best.id) ? "ISS" : "CSS";
+        void triggerAction(`Focus ${short} orbital pass`, undefined, {
+          type: "FocusSatellite",
+          params: { name: short },
+        });
+      } else {
+        void triggerAction(`Switch to ${best.id}`, undefined, {
+          type: "SwitchSector",
+          params: { target: best.id },
+        });
+      }
     };
 
     return (
@@ -1364,7 +1538,7 @@ const OrbitalGlobe3D = defineComponent({
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={endDrag}
-          onPointerLeave={endDrag}
+          onPointerLeave={() => endDrag()}
           aria-label="Interactive 3D orbital globe"
           role="img"
         />
@@ -1557,6 +1731,7 @@ const sectionRef = z.union([
   TacticalRadarCanvas.ref,
   ArtificialHorizonPFD.ref,
   OrbitalGlobe3D.ref,
+  AircraftLockCard.ref,
   DroneDispatchWorkbench.ref,
   PolarSkyDome.ref,
   PassTable.ref,
@@ -1572,7 +1747,7 @@ const CockpitDeck = defineComponent({
   props: z.object({
     title: z.string().describe("Deck title"),
     subtitle: z.string().describe("Deck subtitle"),
-    mode: z.enum(["hud", "dispatch", "skypass", "radar"]).describe("Screen mode"),
+    mode: z.enum(["hud", "dispatch", "skypass", "radar", "aircraft"]).describe("Screen mode"),
     sector: z.string().describe("Active sector id, e.g. LHR"),
     children: z.array(sectionRef).describe("Ordered section components"),
   }),
@@ -1611,6 +1786,7 @@ export const skyLibrary = createLibrary({
     TacticalRadarCanvas,
     ArtificialHorizonPFD,
     OrbitalGlobe3D,
+    AircraftLockCard,
     DroneDispatchWorkbench,
     PolarSkyDome,
     PassTable,
@@ -1621,12 +1797,12 @@ export const skyLibrary = createLibrary({
     CockpitButton,
     TextBlock,
   ],
-  actions: [SwitchSector, ExportTlePack, ExportFlightPlan],
+  actions: [SwitchSector, ExportTlePack, ExportFlightPlan, LockAircraft, FocusSatellite],
   componentGroups: [
     { name: "Deck", components: ["CockpitDeck", "MasterCautionBanner", "TelemetryStrip", "TelemetryTile", "TextBlock"] },
     { name: "Scope", components: ["TacticalRadarCanvas", "ArtificialHorizonPFD", "OrbitalGlobe3D", "PolarSkyDome"] },
     { name: "Dispatch", components: ["DroneDispatchWorkbench"] },
-    { name: "Traffic", components: ["PassTable", "PassRow", "TrafficTable", "TrafficRow"] },
+    { name: "Traffic", components: ["PassTable", "PassRow", "TrafficTable", "TrafficRow", "AircraftLockCard"] },
     { name: "Actions", components: ["CockpitActionBar", "CockpitButton"] },
   ],
 });
