@@ -423,6 +423,14 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   const method = req.method ?? "GET";
 
   /* ---------- static shell assets (shared Creative Grace system) ---------- */
+  if (method === "GET" && pathname.startsWith("/assets/") && VIEWS_DIR) {
+    const rel = pathname.slice("/assets/".length);
+    const p = safeJoin(path.join(VIEWS_DIR, "assets"), rel);
+    if (p && existsSync(p)) {
+      sendFile(res, p, true);
+      return;
+    }
+  }
   if (method === "GET" && pathname.startsWith("/openui/assets/")) {
     if (VIEWS_DIR) {
       const rel = pathname.slice("/openui/assets/".length);

@@ -12,7 +12,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod/v4";
 import { safeHttpsUrl } from "./url";
-import { playAirspaceAbort, playClearanceGranted, playRadarPing, playTargetLock, playTrafficAdvisory } from "./audio";
+import { playAirspaceAbort, playClearanceGranted, playRadarPing, playSwitchClick, playTargetLock, playTrafficAdvisory } from "./audio";
 
 const API = "/api/openui/skyburn";
 
@@ -519,7 +519,7 @@ function HorizonSvg({ pitch, roll, speedKmh, altitudeM, headingDeg }: { pitch: n
   const H = 230;
   const cx = 150;
   const cy = 108;
-  const pitchPx = pitch * 4.2;
+  const pitchPx = clamp(pitch * 4.2, -55, 55);
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="sb-pfd-svg" aria-label="artificial horizon">
       <defs>
@@ -527,12 +527,13 @@ function HorizonSvg({ pitch, roll, speedKmh, altitudeM, headingDeg }: { pitch: n
       </defs>
       <circle cx={cx} cy={cy} r="76" fill="var(--bg-deep)" stroke="var(--border-strong)" strokeWidth="1.5" />
       <g clipPath="url(#sb-hor-clip)">
-        <g transform={`rotate(${-roll} ${cx} ${cy}) translate(0 ${pitchPx})`}>
-          <rect x={cx - 120} y={cy - 260} width="240" height="260" fill="var(--accent)" opacity="0.32" />
-          <rect x={cx - 120} y={cy} width="240" height="260" fill="var(--warn)" opacity="0.22" />
-          <line x1={cx - 120} y1={cy} x2={cx + 120} y2={cy} stroke="#fff" strokeWidth="2" />
+        <g transform={`translate(0 ${pitchPx})`}>
+        <g transform={`rotate(${-roll} ${cx} ${cy})`}>
+          <path d={`M ${cx - 135} ${cy} A 135 135 0 0 1 ${cx + 135} ${cy} Z`} fill="var(--accent)" opacity="0.32" />
+          <path d={`M ${cx - 135} ${cy} A 135 135 0 0 0 ${cx + 135} ${cy} Z`} fill="var(--warn)" opacity="0.22" />
+          <line x1={cx - 135} y1={cy} x2={cx + 135} y2={cy} stroke="#fff" strokeWidth="2" />
           {/* pitch ladder */}
-          {[-30, -20, -10, 10, 20, 30].map((p) => (
+          {[-20, -10, 10, 20].map((p) => (
             <g key={p}>
               <line
                 x1={cx - (Math.abs(p) === 10 ? 30 : 18)}
@@ -548,6 +549,7 @@ function HorizonSvg({ pitch, roll, speedKmh, altitudeM, headingDeg }: { pitch: n
               </text>
             </g>
           ))}
+        </g>
         </g>
         {/* roll arc ticks */}
         {[-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60].map((r) => {
@@ -569,11 +571,15 @@ function HorizonSvg({ pitch, roll, speedKmh, altitudeM, headingDeg }: { pitch: n
       {/* speed tape */}
       <g>
         <rect x="4" y={cy - 62} width="44" height="124" rx="7" fill="var(--bg-deep)" stroke="var(--border)" opacity="0.92" />
-        {[-40, -20, 0, 20, 40].map((d) => (
-          <text key={d} x="10" y={cy + d + 3} fontSize="9" fill="var(--text-muted)" fontFamily="JetBrains Mono, monospace">
-            {Math.max(0, Math.round(speedKmh + d))}
-          </text>
-        ))}
+        {[-40, -20, 0, 20, 40]
+          .map((d) => ({ d, v: Math.round(speedKmh + d) }))
+          .filter((t, i, arr) => t.v >= 0 && arr.findIndex((o) => o.v === t.v) === i)
+          .map((t) => (
+            <text key={t.d} x="10" y={cy + t.d + 3} fontSize="9" fill="var(--text-muted)" fontFamily="JetBrains Mono, monospace">
+              {t.v}
+            </text>
+          ))}
+        <rect x="4" y={cy - 10} width="44" height="20" rx="6" fill="var(--bg-deep)" stroke="none" />
         <rect x="4" y={cy - 10} width="44" height="20" rx="6" fill="var(--accent-soft)" stroke="var(--accent-border)" />
         <text x="10" y={cy + 4} fontSize="11" fontWeight="600" fill="var(--accent)" fontFamily="JetBrains Mono, monospace">
           {Math.round(speedKmh)}
@@ -582,11 +588,15 @@ function HorizonSvg({ pitch, roll, speedKmh, altitudeM, headingDeg }: { pitch: n
       {/* altitude tape */}
       <g>
         <rect x={W - 48} y={cy - 62} width="44" height="124" rx="7" fill="var(--bg-deep)" stroke="var(--border)" opacity="0.92" />
-        {[-60, -30, 0, 30, 60].map((d) => (
-          <text key={d} x={W - 40} y={cy + d + 3} fontSize="9" fill="var(--text-muted)" fontFamily="JetBrains Mono, monospace">
-            {Math.round(altitudeM + d)}
-          </text>
-        ))}
+        {[-60, -30, 0, 30, 60]
+          .map((d) => ({ d, v: Math.round(altitudeM + d) }))
+          .filter((t, i, arr) => t.v >= 0 && arr.findIndex((o) => o.v === t.v) === i)
+          .map((t) => (
+            <text key={t.d} x={W - 40} y={cy + t.d + 3} fontSize="9" fill="var(--text-muted)" fontFamily="JetBrains Mono, monospace">
+              {t.v}
+            </text>
+          ))}
+        <rect x={W - 48} y={cy - 10} width="44" height="20" rx="6" fill="var(--bg-deep)" stroke="none" />
         <rect x={W - 48} y={cy - 10} width="44" height="20" rx="6" fill="var(--gold-soft)" stroke="var(--gold-border)" />
         <text x={W - 40} y={cy + 4} fontSize="11" fontWeight="600" fill="var(--gold)" fontFamily="JetBrains Mono, monospace">
           {Math.round(altitudeM)}
@@ -604,12 +614,12 @@ function HorizonSvg({ pitch, roll, speedKmh, altitudeM, headingDeg }: { pitch: n
 const ArtificialHorizonPFD = defineComponent({
   name: "ArtificialHorizonPFD",
   description:
-    "SVG primary flight display — sky/ground pitch ladder, roll arc, speed & altitude tapes. Bind reactive numbers ($wind, $altitude, $payload) for live updates.",
+    "Interactive SVG primary flight display — drag the horizon to fly (roll/pitch), throttle spools the speed tape, climb/drive the altitude tape at 60fps. Bind reactive numbers ($wind, $altitude, $payload) for ambient seeding.",
   props: z.object({
-    windKmh: reactive(z.number().describe("Bind $wind — surface wind km/h drives bank")),
-    altitudeM: reactive(z.number().describe("Bind $altitude — altitude tape value")),
-    payloadGrams: reactive(z.number().describe("Bind $payload — payload mass drives pitch")),
-    speedKmh: z.number().describe("Speed tape center value"),
+    windKmh: reactive(z.number().describe("Bind $wind — surface wind km/h seeds bank")),
+    altitudeM: reactive(z.number().describe("Bind $altitude — altitude tape seed")),
+    payloadGrams: reactive(z.number().describe("Bind $payload — payload mass seeds pitch")),
+    speedKmh: z.number().describe("Speed tape seed value"),
     headingDeg: z.number().describe("Heading bug degrees"),
   }),
   component: ({ props, bindSource }) => {
@@ -619,18 +629,303 @@ const ArtificialHorizonPFD = defineComponent({
     const windV = Number(wind.value ?? 0);
     const altV = Number(alt.value ?? 0);
     const payloadV = Number(payload.value ?? 0);
-    const roll = clamp((windV - 15) * 1.4, -35, 35);
-    const pitch = clamp(payloadV / 120, -8, 10);
+
+    /* interactive flight state — pilot-controlled */
+    const [flight, setFlight] = useState(() => ({
+      roll: clamp((windV - 15) * 1.4, -45, 45),
+      pitch: clamp(payloadV / 120, -25, 25),
+      throttle: 42,
+      speed: Math.max(8, props.speedKmh),
+      alt: Math.max(20, altV * 10) || 120,
+      hdg: props.headingDeg,
+      flying: false,
+    }));
+    const stateRef = useRef(flight);
+    stateRef.current = flight;
+    const dragRef = useRef<{ x: number; y: number } | null>(null);
+    const lastDetentRef = useRef(0);
+
+    /* 60fps flight integration — throttle spools speed, pitch climbs/
+       descends the altitude tape, roll turns the heading bug. */
+    useEffect(() => {
+      let raf = 0;
+      let last = performance.now();
+      const tick = (now: number) => {
+        const dt = Math.min(0.05, (now - last) / 1000);
+        last = now;
+        setFlight((f) => {
+          const targetSpeed = 8 + f.throttle * 1.6 + clamp(-f.pitch, -25, 25) * 1.1;
+          const speed = f.speed + (targetSpeed - f.speed) * Math.min(1, dt * 1.6);
+          const alt = Math.max(0, f.alt + f.pitch * speed * dt * 0.02);
+          const hdg = (f.hdg + f.roll * dt * 0.35 + 360) % 360;
+          if (Math.abs(speed - f.speed) < 0.01 && Math.abs(alt - f.alt) < 0.01 && Math.abs(hdg - f.hdg) < 0.01) return f;
+          return { ...f, speed, alt, hdg };
+        });
+        raf = requestAnimationFrame(tick);
+      };
+      raf = requestAnimationFrame(tick);
+      return () => cancelAnimationFrame(raf);
+    }, []);
+
+    const nudge = (dRoll: number, dPitch: number) => {
+      playSwitchClick();
+      setFlight((f) => ({
+        ...f,
+        roll: clamp(f.roll + dRoll, -45, 45),
+        pitch: clamp(f.pitch + dPitch, -25, 25),
+        flying: true,
+      }));
+    };
+    const autoLevel = () => {
+      playSwitchClick();
+      setFlight((f) => ({ ...f, roll: 0, pitch: 0 }));
+    };
+    const setThrottle = (pct: number) => {
+      const stepped = Math.round(pct / 10) * 10;
+      if (stepped !== lastDetentRef.current) {
+        lastDetentRef.current = stepped;
+        playSwitchClick();
+      }
+      setFlight((f) => ({ ...f, throttle: clamp(pct, 0, 100), flying: true }));
+    };
+
+    /* drag directly on the horizon — dx banks, dy pitches */
+    const onHorizonDown = (ev: React.PointerEvent<HTMLDivElement>) => {
+      ev.currentTarget.setPointerCapture(ev.pointerId);
+      dragRef.current = { x: ev.clientX, y: ev.clientY };
+      setFlight((f) => ({ ...f, flying: true }));
+    };
+    const onHorizonMove = (ev: React.PointerEvent<HTMLDivElement>) => {
+      if (!dragRef.current) return;
+      const dx = ev.clientX - dragRef.current.x;
+      const dy = ev.clientY - dragRef.current.y;
+      dragRef.current = { x: ev.clientX, y: ev.clientY };
+      setFlight((f) => ({
+        ...f,
+        roll: clamp(f.roll + dx * 0.45, -45, 45),
+        pitch: clamp(f.pitch - dy * 0.3, -25, 25),
+      }));
+    };
+    const onHorizonUp = () => { dragRef.current = null; };
+
     return (
       <div className="sb-card sb-pfd" {...bindSource?.()}>
         <div className="sb-card-head">
           <div>
             <div className="sb-card-eyebrow">Primary flight display</div>
-            <h3 className="sb-card-title">Attitude · wind-coupled</h3>
+            <h3 className="sb-card-title">Grab it · fly it</h3>
           </div>
-          <span className="sb-badge sb-badge-accent">PFD</span>
+          <span className="sb-badge sb-badge-accent">{flight.flying ? "FLYING" : "PFD"}</span>
         </div>
-        <HorizonSvg pitch={pitch} roll={roll} speedKmh={props.speedKmh} altitudeM={altV} headingDeg={props.headingDeg} />
+        <div
+          className="sb-pfd-stick"
+          onPointerDown={onHorizonDown}
+          onPointerMove={onHorizonMove}
+          onPointerUp={onHorizonUp}
+          onPointerCancel={onHorizonUp}
+          role="slider"
+          aria-label="Drag to bank and pitch the aircraft"
+          aria-valuenow={Math.round(flight.roll)}
+          style={{ touchAction: "none", cursor: "grab" }}
+        >
+          <HorizonSvg pitch={flight.pitch} roll={flight.roll} speedKmh={flight.speed} altitudeM={flight.alt} headingDeg={flight.hdg} />
+        </div>
+        <div className="sb-pfd-hintrow">
+          <span className="sb-pfd-hint mono">{flight.flying ? `THR ${Math.round(flight.throttle)}%` : "Drag horizon to fly"}</span>
+        </div>
+        <div className="sb-pfd-controls">
+          <div className="sb-pfd-pads">
+            <button className="sb-pfd-pad" onClick={() => nudge(-9, 0)} aria-label="Bank left">◀ Bank</button>
+            <button className="sb-pfd-pad is-gold" onClick={autoLevel} aria-label="Auto-level">⌖ Auto-Level</button>
+            <button className="sb-pfd-pad" onClick={() => nudge(9, 0)} aria-label="Bank right">Bank ▶</button>
+            <button className="sb-pfd-pad" onClick={() => nudge(0, 5)} aria-label="Climb">▲ Climb</button>
+            <button className="sb-pfd-pad" onClick={() => nudge(0, -5)} aria-label="Dive">▼ Dive</button>
+          </div>
+          <label className="sb-pfd-throttle mono">
+            <span>THR {Math.round(flight.throttle)}%</span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={flight.throttle}
+              onChange={(e) => setThrottle(Number(e.target.value))}
+              aria-label="Throttle percent"
+            />
+          </label>
+        </div>
+      </div>
+    );
+  },
+});
+
+/* ------------------------------------------------------------------ */
+/* LaunchSequenceArena — tactile 3·2·1 live mission action bar         */
+/* ------------------------------------------------------------------ */
+
+interface LaunchOutcome {
+  ok: boolean;
+  status: number;
+  code?: string;
+  reason?: string;
+  release?: { releaseId?: string; signature?: string };
+}
+
+const LAUNCH_STEPS = ["T-3 · CHECKING AIRSPACE…", "T-2 · WIND & BATTERY…", "T-1 · SERVER 4-GATE CHECK…"];
+
+const LaunchSequenceArena = defineComponent({
+  name: "LaunchSequenceArena",
+  description:
+    "Tactile mission action bar — a 3·2·1 live launch countdown firing the REAL server 4-gate dispatch check against live ADS-B traffic and wind, plus scramble-nearest-aircraft and track-ISS pads. Stamped CLEARED / ABORT outcome with cockpit audio.",
+  props: z.object({
+    sectorId: z.string().describe("Sector id, e.g. LHR"),
+    sectorName: z.string().describe("Sector display name"),
+  }),
+  component: ({ props, bindSource }) => {
+    const [phase, setPhase] = useState<"idle" | "countdown" | "done">("idle");
+    const [step, setStep] = useState(0);
+    const [outcome, setOutcome] = useState<LaunchOutcome | null>(null);
+    const [busy, setBusy] = useState(false);
+    const triggerAction = useTriggerAction();
+    const timersRef = useRef<number[]>([]);
+
+    useEffect(() => () => { timersRef.current.forEach((t) => window.clearTimeout(t)); }, []);
+
+    const launch = () => {
+      if (busy) return;
+      setBusy(true);
+      setOutcome(null);
+      setPhase("countdown");
+      setStep(0);
+      playSwitchClick();
+      timersRef.current.forEach((t) => window.clearTimeout(t));
+      timersRef.current = [
+        window.setTimeout(() => { setStep(1); playSwitchClick(); }, 750),
+        window.setTimeout(() => { setStep(2); playSwitchClick(); }, 1500),
+        window.setTimeout(() => {
+          void (async () => {
+            try {
+              const r = await fetch(`${API}/protocol/dispatch`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                  sectorId: props.sectorId,
+                  distanceKm: 4,
+                  payloadGrams: 500,
+                  cruiseKmh: 14,
+                  altitudeM: 90,
+                  batteryWh: 220,
+                  reserveFloorPct: 25,
+                  headingDeg: 90,
+                }),
+              });
+              const j = await r.json();
+              const oc: LaunchOutcome = { ok: r.ok && !!j.ok, status: r.status, code: j.code, reason: j.reason, release: j.release };
+              setOutcome(oc);
+              setPhase("done");
+              if (oc.ok) {
+                playClearanceGranted();
+              } else {
+                const airspaceBlocked = Array.isArray(j.gates) && j.gates.some((g: { gate: number; result: string }) => g.gate === 4 && g.result === "blocked");
+                if (airspaceBlocked) {
+                  playTrafficAdvisory();
+                  window.setTimeout(() => playAirspaceAbort(), 1500);
+                } else {
+                  playAirspaceAbort();
+                }
+              }
+            } catch {
+              setOutcome({ ok: false, status: 0, code: "NET_ERR", reason: "dispatch server unreachable" });
+              setPhase("done");
+              playAirspaceAbort();
+            } finally {
+              setBusy(false);
+            }
+          })();
+        }, 2200),
+      ];
+    };
+
+    const scramble = async () => {
+      if (busy) return;
+      setBusy(true);
+      playTargetLock();
+      try {
+        const r = await fetch(`${API}/telemetry?sector=${encodeURIComponent(props.sectorId)}`, { cache: "no-store" });
+        const j = await r.json();
+        const list: { callsign: string; distNm: number }[] = Array.isArray(j?.aircraft?.list) ? j.aircraft.list : [];
+        const nearest = list.filter((a) => a.callsign && a.callsign !== "—").sort((a, b) => a.distNm - b.distNm)[0];
+        if (nearest) {
+          void triggerAction(`Lock onto live aircraft ${nearest.callsign}`, undefined, {
+            type: "LockAircraft",
+            params: { callsign: nearest.callsign },
+          });
+        }
+      } catch {
+        /* offline — nothing to scramble onto */
+      } finally {
+        setBusy(false);
+      }
+    };
+
+    const trackIss = () => {
+      if (busy) return;
+      void triggerAction("Focus ISS orbital pass", undefined, {
+        type: "FocusSatellite",
+        params: { name: "ISS" },
+      });
+    };
+
+    return (
+      <div className="sb-card sb-launch-arena" {...bindSource?.()}>
+        <div className="sb-card-head">
+          <div>
+            <div className="sb-card-eyebrow">Mission action bar · {props.sectorName}</div>
+            <h3 className="sb-card-title">Fly it for real</h3>
+          </div>
+          <span className={`sb-badge ${phase === "countdown" ? "sb-badge-warn" : "sb-badge-ok"}`}>
+            {phase === "countdown" ? "COUNTING" : "LIVE"}
+          </span>
+        </div>
+
+        {phase === "countdown" ? (
+          <div className="sb-launch-countdown" aria-live="polite">
+            <div className="sb-launch-t mono">{"3·2·1".split("·")[step]}</div>
+            <div className="sb-launch-step mono">{LAUNCH_STEPS[step]}</div>
+            <div className="sb-launch-ring" style={{ "--sb-step": step } as React.CSSProperties} />
+          </div>
+        ) : null}
+
+        {phase === "done" && outcome ? (
+          <div className={`sb-launch-stamp ${outcome.ok ? "cleared" : "aborted"}`} aria-live="polite">
+            <div className="sb-launch-stamp-title">
+              {outcome.ok ? `CLEARED FOR TAKEOFF · ${outcome.release?.releaseId ?? "FLR"}` : outcome.status === 403 ? "ABORT · AIRSPACE VIOLATION" : "ABORT · NO-GO"}
+            </div>
+            <div className="sb-launch-stamp-sub mono">
+              {outcome.ok
+                ? "server signed the release — all 4 gates green"
+                : `${outcome.code ?? "BLOCKED"} — ${outcome.reason ?? "server enforced the gate"}`}
+            </div>
+          </div>
+        ) : null}
+
+        <div className="sb-launch-pads">
+          <button className="sb-launch-pad go" onClick={() => void launch()} disabled={busy}>
+            <span className="sb-launch-pad-icon">🚀</span>
+            <span className="sb-launch-pad-label">LIVE LAUNCH</span>
+            <span className="sb-launch-pad-sub mono">3 · 2 · 1 · real 4-gate check</span>
+          </button>
+          <button className="sb-launch-pad scramble" onClick={() => void scramble()} disabled={busy}>
+            <span className="sb-launch-pad-icon">⚡</span>
+            <span className="sb-launch-pad-label">SCRAMBLE</span>
+            <span className="sb-launch-pad-sub mono">lock nearest live plane</span>
+          </button>
+          <button className="sb-launch-pad iss" onClick={trackIss} disabled={busy}>
+            <span className="sb-launch-pad-icon">🛰️</span>
+            <span className="sb-launch-pad-label">TRACK ISS</span>
+            <span className="sb-launch-pad-sub mono">snap globe · orbital pass</span>
+          </button>
+        </div>
       </div>
     );
   },
@@ -1459,13 +1754,16 @@ const OrbitalGlobe3D = defineComponent({
 
         (canvas as unknown as { _hits: typeof hits })._hits = hits;
 
-        /* caption */
+        /* caption — single short centered hint, never collides */
         ctx.fillStyle = cMuted;
         ctx.font = "9px 'JetBrains Mono', monospace";
-        ctx.fillText(dragging ? "ROTATING" : "drag to rotate · click a satellite or city", cx - R, cy + R + 12);
+        ctx.textAlign = "center";
+        ctx.fillText(dragging ? "ROTATING" : "Drag globe · tap pin", cx, cy + R + 12);
+        ctx.textAlign = "left";
+        /* sat count — top-right HUD corner, well clear of the caption */
         ctx.textAlign = "right";
         ctx.fillStyle = cMuted;
-        ctx.fillText(`${sats.length} SATS`, cx + R, cy + R + 12);
+        ctx.fillText(`${sats.length} SATS`, cx + R - 6, cy - R + 14);
         ctx.textAlign = "left";
 
         raf = requestAnimationFrame(draw);
@@ -1730,6 +2028,7 @@ const sectionRef = z.union([
   TelemetryStrip.ref,
   TacticalRadarCanvas.ref,
   ArtificialHorizonPFD.ref,
+  LaunchSequenceArena.ref,
   OrbitalGlobe3D.ref,
   AircraftLockCard.ref,
   DroneDispatchWorkbench.ref,
@@ -1785,6 +2084,7 @@ export const skyLibrary = createLibrary({
     TelemetryTile,
     TacticalRadarCanvas,
     ArtificialHorizonPFD,
+    LaunchSequenceArena,
     OrbitalGlobe3D,
     AircraftLockCard,
     DroneDispatchWorkbench,
@@ -1799,7 +2099,7 @@ export const skyLibrary = createLibrary({
   ],
   actions: [SwitchSector, ExportTlePack, ExportFlightPlan, LockAircraft, FocusSatellite],
   componentGroups: [
-    { name: "Deck", components: ["CockpitDeck", "MasterCautionBanner", "TelemetryStrip", "TelemetryTile", "TextBlock"] },
+    { name: "Deck", components: ["CockpitDeck", "MasterCautionBanner", "TelemetryStrip", "TelemetryTile", "TextBlock", "LaunchSequenceArena"] },
     { name: "Scope", components: ["TacticalRadarCanvas", "ArtificialHorizonPFD", "OrbitalGlobe3D", "PolarSkyDome"] },
     { name: "Dispatch", components: ["DroneDispatchWorkbench"] },
     { name: "Traffic", components: ["PassTable", "PassRow", "TrafficTable", "TrafficRow", "AircraftLockCard"] },

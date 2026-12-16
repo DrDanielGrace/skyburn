@@ -234,14 +234,15 @@ function hudDeck(tel: SkyTelemetry): string {
     `$altitude = ${iss ? Math.round(iss.altKm * 10) / 10 : 0}`,
     `$payload = 0`,
     `root = CockpitDeck(${q(`SkyBurn — ${tel.sector.id} Live Glass Cockpit`)}, ${q(
-      `Real ADS-B traffic + SGP4 orbital propagation + live surface wind over ${tel.sector.name} — streamed as OpenUI Lang, zero chat.`,
-    )}, "hud", ${q(tel.sector.id)}, [banner, strip, radar, globe, pfd, actions])`,
+      `${tel.sector.id} · Live Radar, Orbit & Wind`,
+    )}, "hud", ${q(tel.sector.id)}, [banner, arena, strip, radar, globe, pfd, actions])`,
+    `arena = LaunchSequenceArena(${q(tel.sector.id)}, ${q(tel.sector.name)})`,
     `banner = MasterCautionBanner(${q(status)}, ${readiness}, ${q(
       `${tel.aircraft.count} live contacts on scope`,
     )}, ${q(
       tel.aircraft.live
-        ? `ADS-B, CelesTrak TLE and surface wind all streaming live for ${tel.sector.name}.`
-        : `Some live feeds are degraded — degraded legs are marked and fall back to embedded data.`,
+        ? `ADS-B · TLE · wind — all streaming live.`
+        : `Some feeds degraded — embedded fallback marked.`,
     )}, ${q(tel.sector.id)})`,
     ...stripStatements(tel),
     radarStatement(tel),
@@ -271,12 +272,10 @@ function dispatchDeck(tel: SkyTelemetry, mission?: MissionParams, prompt?: strin
     `root = CockpitDeck(${q(`Drone Flight-Dispatch — ${tel.sector.id}`)}, ${q(
       custom
         ? `${prompt.trim().slice(0, 110)} — seeded with your exact mission parameters · gusts ${Math.round(tel.weather.gustsKmh)} km/h live at ${tel.sector.id}.`
-        : `Tune the mission live at 60fps, then request a server-signed Flight Release through the 4-gate safety protocol.`,
+        : `Tune it live · the server signs the release.`,
     )}, "dispatch", ${q(tel.sector.id)}, [banner, wb, actions])`,
     `banner = MasterCautionBanner("CAUTION", 55, "Mission not yet released", ${q(
-      `The console evaluates physics locally; only the server can issue an FLR release. Live gusts at ${tel.sector.id}: ${Math.round(
-        tel.weather.gustsKmh,
-      )} km/h.`,
+      `Local physics preview · gusts ${Math.round(tel.weather.gustsKmh)} km/h live.`,
     )}, "DPT")`,
     `wb = DroneDispatchWorkbench(${q(tel.sector.id)}, ${q(tel.sector.name)}, $distance, $payload, $wind, $altitude, $battery, $reserve, 40, 90, ${Math.round(
       tel.weather.windDirDeg,
