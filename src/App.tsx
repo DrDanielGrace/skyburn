@@ -8,6 +8,7 @@ import {
 import { skyLibrary } from "./lib/openui";
 import { safeHttpsUrl } from "./lib/url";
 import { isAudioEnabled, playIssAcquired, playSwitchClick, playTrafficAdvisory, setAudioEnabled } from "./lib/audio";
+import { Braces, Flame, Volume2, VolumeX } from "lucide-react";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -163,7 +164,6 @@ const NAV: NavItem[] = [
   { href: "/openui/agentshield", label: "AgentShield", icon: "shield", live: true },
   { href: "/openui/skyburn", label: "SkyBurn", icon: "radar", live: true, current: true },
   { href: "/openui/godot", label: "openui-godot", icon: "cube", live: true },
-  { label: "UE5 Live World Director", icon: "cpu", queued: true },
   { section: "Ecosystem" },
   { href: "https://hackathon.creativegrace.tech/concordium", label: "Concordium", icon: "bolt" },
   { href: "https://hackathon.creativegrace.tech/aevum", label: "VeriMint · Aevum", icon: "mint" },
@@ -298,25 +298,24 @@ function Shell({ children }: { children: React.ReactNode }) {
 /* ------------------------------------------------------------------ */
 
 const SCENARIOS = [
-  { id: "hud", label: "Avionics HUD", note: "Live radar + PFD + telemetry strip", prompt: "Open the live avionics HUD — real ADS-B traffic, ISS position and surface wind" },
-  { id: "dispatch", label: "Drone Dispatch", note: "60fps physics + 4-gate server release", prompt: "Open the drone flight-dispatch console — tune the mission and request a flight release" },
-  { id: "skypass", label: "Orbital SkyPass", note: "Polar sky-dome + real SGP4 passes", prompt: "Show the orbital SkyPass — polar sky-dome and tonight's visible satellite passes" },
-  { id: "radar", label: "Live ADS-B Radar", note: "Filterable live airspace traffic", prompt: "Show the live ADS-B radar — all airborne contacts on the scope" },
+  { id: "hud", label: "Cockpit", note: "Live globe + radar + flight instruments", prompt: "Open the live avionics HUD — real ADS-B traffic, ISS position and surface wind" },
+  { id: "dispatch", label: "Preflight", note: "Mission physics + simulated 4-gate check", prompt: "Open the drone flight-dispatch console — tune the mission and request a flight release" },
+  { id: "skypass", label: "Orbit", note: "Polar sky-dome + real SGP4 passes", prompt: "Show the orbital SkyPass — polar sky-dome and tonight's visible satellite passes" },
+  { id: "radar", label: "Radar", note: "Filterable live airspace traffic", prompt: "Show the live ADS-B radar — all airborne contacts on the scope" },
 ] as const;
 
 /* 1-click mission quick-launch — the fun front door. */
 const MISSIONS: { label: string; scenario: string; sector: string; prompt: string }[] = [
-  { label: "🛰️ Track ISS over Lagos", scenario: "skypass", sector: "LOS", prompt: "Track the ISS over Lagos — live orbital globe, sky-dome and tonight's visible passes" },
-  { label: "✈️ Live London airspace", scenario: "radar", sector: "LHR", prompt: "Show all live aircraft over London Heathrow on the tactical scope" },
-  { label: "🚁 Launch Lagos drone", scenario: "dispatch", sector: "LOS", prompt: "Plan a Lagos drone mission — tune the physics and request a server flight release" },
-  { label: "🚨 Test unsafe abort", scenario: "dispatch", sector: "LOS", prompt: "Open the dispatch console — try an unsafe mission and watch the 4-gate server block it with 403" },
+  { label: "Track ISS over Lagos", scenario: "skypass", sector: "LOS", prompt: "Track the ISS over Lagos — live orbital globe, sky-dome and tonight's visible passes" },
+  { label: "Live London airspace", scenario: "radar", sector: "LHR", prompt: "Show all live aircraft over London Heathrow on the tactical scope" },
+  { label: "Plan a mission", scenario: "dispatch", sector: "LOS", prompt: "Plan a Lagos drone mission — tune the physics and request a server flight release" },
 ];
 
 const SECTOR_PILLS = [
-  { id: "LHR", label: "LHR · London" },
-  { id: "LOS", label: "LOS · Lagos" },
-  { id: "JFK", label: "JFK · New York" },
-  { id: "HND", label: "HND · Tokyo" },
+  { id: "LHR", label: "London" },
+  { id: "LOS", label: "Lagos" },
+  { id: "JFK", label: "New York" },
+  { id: "HND", label: "Tokyo" },
 ] as const;
 
 /* ------------------------------------------------------------------ */
@@ -419,7 +418,10 @@ export default function App() {
   const refreshTelemetry = useCallback(async (sec: string) => {
     try {
       const r = await fetch(`${API}/telemetry?sector=${encodeURIComponent(sec)}`, { cache: "no-store" });
-      if (r.ok) setTelemetry(await r.json());
+      /* drop stale responses — a slower reply for the previous sector must
+         never overwrite the telemetry of the sector the user is now on */
+      const data = await r.json();
+      if (r.ok && sec === sectorRef.current) setTelemetry(data);
     } catch {
       /* telemetry pills stay stale */
     }
@@ -435,11 +437,29 @@ export default function App() {
       lastStreamBodyRef.current = body;
       lastChipRef.current = chip;
       if (chip !== undefined) setActiveChip(chip);
-      setResponse(null);
+      /* deterministic scenario chips pin the sector and skip the LLM gateway;
+         typed free-text prompts go through the gateway (when configured) and
+         carry fallbackSector so the server can still route Lagos → LOS */
+      const wire = {
+        ...(body.scenario ? { sector: sectorRef.current } : { fallbackSector: sectorRef.current }),
+        preferLlm: !body.scenario,
+        ...body,
+      };
+      /* the previous deck stays rendered until the first new chunk lands —
+         no blank flash, no stale interactions (stage is inert while busy) */
       setParseStats({ statements: 0, errors: 0, unresolved: 0 });
+      /* scrolled deep into an old drill-down? bring the stage top back into view */
+      const stageEl = document.querySelector(".sb-stage");
+      if (stageEl) {
+        const r = stageEl.getBoundingClientRect();
+        if (r.top < 0) {
+          const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+          stageEl.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
+        }
+      }
       try {
         await streamDeck(
-          { sector: sectorRef.current, ...body },
+          wire,
           (full) => {
             if (!ac.signal.aborted) setResponse(full);
           },
@@ -549,7 +569,7 @@ export default function App() {
         if (cs) {
           playTrafficAdvisory();
           setCompare("openui");
-          void runStream({ prompt: `Lock onto live aircraft ${cs} in ${sectorRef.current}`, scenario: "aircraft" }, undefined);
+          void runStream({ prompt: `Lock onto live aircraft ${cs}`, callsign: cs, scenario: "aircraft" }, "radar");
         }
       } else if (type === "FocusSatellite") {
         const nm = String(params.name ?? "ISS").toUpperCase();
@@ -604,27 +624,27 @@ export default function App() {
       <div className="cg-canvas">
         <div className="sb-cockpit">
           <div className="sb-cockpit-brand">
-            <div className="cg-eyebrow">OpenUI Lang 1.0 · Burn The Chat · Wildcard Track</div>
-            <h1 className="sb-cockpit-title">SkyBurn <span className="sb-cockpit-sub">Avionics & Orbital Glass Cockpit</span></h1>
+            <h1 className="sb-cockpit-title">SkyBurn <span className="sb-cockpit-sub">Flight simulator</span></h1>
           </div>
-          <div className="sb-telempills">
-            <span className={`cg-pill ${tel?.live.adsb ? "is-ok" : ""}`}>
-              <span className="cg-dot" />{sector} · {tel?.aircraft?.count ?? "…"} ac
-            </span>
-            <span className={`cg-pill ${tel?.live.tle ? "is-ok" : ""}`}>
-              <span className="cg-dot" />ISS {iss ? `${iss.velKmS} km/s` : "…"}
-            </span>
-            <span className={`cg-pill ${tel?.live.weather ? "is-ok" : ""}`}>
-              <span className="cg-dot" />Wind {tel?.weather ? `${Math.round(tel.weather.windKmh)} km/h` : "…"}
-            </span>
-            <span className="cg-pill is-gold">{mode}</span>
-            {savings > 0 ? (
-              <span className="cg-pill is-ok" title="Real measurement: streamed OpenUI Lang tokens vs the JSON element tree it parses into (tokens ≈ bytes/4)">
-                ~{savings}% fewer tokens vs JSON
-              </span>
-            ) : null}
+          <div className="sb-cockpit-controls">
+            <label className="sb-sector-select">
+              <span className="sb-sector-select-cap">Sector</span>
+              <select
+                value={sector}
+                disabled={isStreaming}
+                aria-label="Active sector"
+                onChange={(e) => {
+                  playSwitchClick();
+                  switchSector(e.target.value);
+                }}
+              >
+                {SECTOR_PILLS.map((x) => (
+                  <option key={x.id} value={x.id}>{x.label}</option>
+                ))}
+              </select>
+            </label>
             <button
-              className={`cg-pill sb-audio${audioOn ? " is-on" : ""}`}
+              className={`cg-icon-btn sb-ctl${audioOn ? " is-on" : ""}`}
               onClick={() => {
                 const next = !audioOn;
                 setAudioEnabled(next);
@@ -632,90 +652,116 @@ export default function App() {
                 if (next) playSwitchClick();
               }}
               aria-pressed={audioOn}
-              title={audioOn ? "Mute cockpit audio + voice" : "Enable synthesized cockpit audio + TCAS voice callouts"}
+              aria-label={audioOn ? "Mute cockpit audio" : "Enable cockpit audio and TCAS voice"}
+              title={audioOn ? "Mute cockpit audio" : "Enable cockpit audio and TCAS voice"}
             >
-              <span className={`sb-audio-dot${audioOn ? " on" : ""}`} />
-              {audioOn ? "🔊 Cockpit Audio + TCAS" : "🔇 Tap for Cockpit Audio"}
+              {audioOn ? <Volume2 size={16} /> : <VolumeX size={16} />}
             </button>
             <button
-              className={`cg-btn cg-btn-ghost cg-btn-sm sb-compare-toggle${compare === "chat" ? " is-burning" : ""}`}
-              onClick={() => setCompare(compare === "openui" ? "chat" : "openui")}
-              title="Toggle the wall-of-text comparison"
+              className="cg-icon-btn sb-ctl"
+              onClick={() => setInspectorOpen(true)}
+              aria-label={`OpenUI Lang inspector — ${parseStats.statements} statements, ${parseStats.errors} errors`}
+              title="OpenUI Lang inspector"
             >
-              {compare === "openui" ? "Compare: Normal Chat" : "🔥 Burn The Chat"}
-            </button>
-            <button className="cg-btn cg-btn-ghost cg-btn-sm" onClick={() => setInspectorOpen(true)}>
-              {"<>"} OpenUI Lang
-              <span className="sb-insp-badge mono">{parseStats.statements}·{parseStats.errors}err</span>
+              <Braces size={16} />
             </button>
           </div>
         </div>
 
         <div className="sb-command">
-          <div className="sb-segmented">
-            {SCENARIOS.map((s, i) => (
+          <nav className="sb-segmented" aria-label="Cockpit screens">
+            {SCENARIOS.map((sc) => (
               <button
-                key={s.id}
-                className={`sb-seg${activeChip === s.id ? " is-on" : ""}`}
+                key={sc.id}
+                className={`sb-seg${activeChip === sc.id ? " is-on" : ""}`}
                 disabled={isStreaming}
+                aria-current={activeChip === sc.id ? "page" : undefined}
                 onClick={() => {
                   playSwitchClick();
-                  void runStream({ prompt: s.prompt, scenario: s.id }, s.id);
+                  void runStream({ prompt: sc.prompt, scenario: sc.id }, sc.id);
                 }}
-                title={s.note}
+                title={sc.note}
               >
-                <span className="sb-seg-num mono">{i + 1}</span>
-                {s.label}
+                {sc.label}
               </button>
             ))}
-          </div>
-          <div className="sb-missions" aria-label="Mission quick-launch">
-            {MISSIONS.map((m) => (
-              <button
-                key={m.label}
-                className="sb-mission"
-                disabled={isStreaming}
-                onClick={() => {
-                  playSwitchClick();
-                  void runStream({ prompt: m.prompt, scenario: m.scenario, sector: m.sector }, m.scenario);
-                }}
-              >
-                {m.label}
-              </button>
-            ))}
-          </div>
-          <div className="sb-command-row">
-            <input
-              className="sb-command-input"
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && submitPrompt()}
-              placeholder="e.g. Plan a 14 km Lagos drone survey with 900g payload, or show live planes over London and tonight's ISS pass"
-              disabled={isStreaming}
-            />
-            <button className="cg-btn cg-btn-primary" onClick={submitPrompt} disabled={isStreaming || !prompt.trim()}>
-              {isStreaming ? "Streaming…" : "Compose deck"}
-            </button>
-            <span className="sb-sep" aria-hidden="true" />
-            <div className="sb-sector-pills">
-              {SECTOR_PILLS.map((s) => (
-                <button
-                  key={s.id}
-                  className={`sb-sector${sector === s.id ? " is-on" : ""}`}
+          </nav>
+          <details className="sb-composer">
+            <summary>
+              <span>Plan a mission</span>
+            </summary>
+            <div className="sb-composer-body">
+              <div className="sb-command-row">
+                <input
+                  className="sb-command-input"
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && submitPrompt()}
+                  placeholder="e.g. Plan a 14 km Lagos drone survey with 900g payload"
                   disabled={isStreaming}
-                  onClick={() => {
-                    playSwitchClick();
-                    switchSector(s.id);
-                  }}
-                >
-                  {s.label}
+                  aria-label="Mission prompt"
+                />
+                <button className="cg-btn cg-btn-primary" onClick={submitPrompt} disabled={isStreaming || !prompt.trim()}>
+                  {isStreaming ? "Streaming…" : "Compose"}
                 </button>
-              ))}
+              </div>
+              <div className="sb-missions" aria-label="Mission quick-launch">
+                {MISSIONS.map((m) => (
+                  <button
+                    key={m.label}
+                    className="sb-mission"
+                    disabled={isStreaming}
+                    onClick={() => {
+                      playSwitchClick();
+                      void runStream({ prompt: m.prompt, scenario: m.scenario, sector: m.sector }, m.scenario);
+                    }}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+                <button
+                  className={`sb-mission sb-compare-toggle${compare === "chat" ? " is-burning" : ""}`}
+                  onClick={() => setCompare(compare === "openui" ? "chat" : "openui")}
+                  title="Toggle the wall-of-text comparison"
+                >
+                  <Flame size={13} style={{ marginInlineEnd: 5, verticalAlign: "-2px" }} />
+                  {compare === "openui" ? "Compare: normal chat" : "Burn the chat"}
+                </button>
+              </div>
+              <div className="sb-telempills" aria-label="Live telemetry">
+                <span className="cg-pill sb-mode-pill" title={mode.startsWith("gateway") ? "Composed by the configured LLM gateway" : "Composed deterministically from live telemetry by the local synthesizer"}>
+                  <span className="cg-dot" />{mode}
+                </span>
+                <span className={`cg-pill ${tel?.live.adsb ? "is-ok" : ""}`}>
+                  <span className="cg-dot" />{sector} · {tel?.aircraft?.count ?? "…"} ac{tel && !tel.live.adsb ? " (offline)" : ""}
+                </span>
+                <span className={`cg-pill ${tel?.live.tle ? "is-ok" : ""}`}>
+                  <span className="cg-dot" />ISS {iss ? `${iss.velKmS} km/s` : "…"}
+                </span>
+                <span className={`cg-pill ${tel?.live.weather ? "is-ok" : ""}`}>
+                  <span className="cg-dot" />Wind {tel?.weather?.live ? `${Math.round(tel.weather.windKmh)} km/h` : "offline"}
+                </span>
+                {savings > 0 ? (
+                  <span className="cg-pill is-ok" title="Real measurement: streamed OpenUI Lang tokens vs the JSON element tree it parses into (tokens ≈ bytes/4)">
+                    ~{savings}% fewer tokens vs JSON
+                  </span>
+                ) : null}
+              </div>
             </div>
-          </div>
+          </details>
         </div>
 
-        <div className="sb-stage">
+        {tel && (!tel.live.adsb || !tel.live.tle || !tel.live.weather) ? (
+          <div className="sb-offline-note mono" role="status">
+            {[
+              !tel.live.adsb ? "Traffic offline" : "",
+              !tel.live.weather ? "Weather offline" : "",
+              !tel.live.adsb || !tel.live.weather ? "Preflight unavailable" : "",
+              !tel.live.tle ? "Using saved orbital data" : "",
+            ].filter(Boolean).join(" · ")}
+          </div>
+        ) : null}
+        <div className={`sb-stage${isStreaming ? " is-busy" : ""}`} aria-busy={isStreaming} inert={isStreaming}>
           {isStreaming ? (
             <div className="sb-streaming-bar">
               <span className="cg-dot" />

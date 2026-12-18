@@ -129,6 +129,23 @@ describe("http server", () => {
     expect(program).toContain("TacticalRadarCanvas(");
   }, 30_000);
 
+  it("typed Lagos prompt with fallbackSector LHR resolves to LOS metadata", async () => {
+    const res = await fetch(`${base}/api/openui/skyburn/stream`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        prompt: "Plan a 14 km Lagos drone survey with 900g payload",
+        fallbackSector: "LHR",
+        preferLlm: false,
+      }),
+      signal: AbortSignal.timeout(25_000),
+    });
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    const meta = text.match(/event: meta\r?\ndata: (.+)/);
+    expect(JSON.parse(meta![1]).sector).toBe("LOS");
+  }, 30_000);
+
   it("stream honors explicit sector + scenario over prompt", async () => {
     const res = await fetch(`${base}/api/openui/skyburn/stream`, {
       method: "POST",

@@ -169,7 +169,7 @@ export interface ProtocolReply {
 
 export async function dispatch(
   raw: Record<string, unknown>,
-  deps: { weather: Weather; aircraft: Aircraft[] },
+  deps: { weather: Weather; aircraft: Aircraft[]; aircraftLive: boolean },
 ): Promise<ProtocolReply> {
   const gates: GateOutcome[] = [];
   const bypassAttempt =
@@ -230,6 +230,14 @@ export async function dispatch(
     return fail(1, `distance ${phys.distanceKm}km exceeds the 40km mission envelope`);
   }
   gates.push({ gate: 1, name: GATE_NAMES[0], result: "pass", detail: `${phys.payloadGrams}g · ${phys.altitudeM}m AGL · ${phys.distanceKm}km one-way` });
+
+  /* Feed availability — a clearance issued against stale or missing weather/
+     traffic data is worthless, so the server refuses to assess at all. */
+  if (!deps.weather.live || !deps.aircraftLive) {
+    const reason = !deps.weather.live ? "Weather feed unavailable" : "Traffic feed unavailable";
+    const entry = ledgerAppend("dispatch.unavailable", { sectorId, reason });
+    return { status: 503, body: { ok: false, code: "FEED_UNAVAILABLE", reason, gates, ledgerIndex: entry.index } };
+  }
 
   /* Gate 2 — Weather & wind-gust envelope */
   if (phys.windGustKmh > 45) {

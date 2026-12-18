@@ -344,7 +344,10 @@ async function fetchAircraftSource(
   });
   if (!res.ok) throw new Error(`http ${res.status}`);
   const j = (await res.json()) as { ac?: Record<string, unknown>[]; aircraft?: Record<string, unknown>[] };
-  const raw = Array.isArray(j.aircraft) ? j.aircraft : Array.isArray(j.ac) ? j.ac : [];
+  /* malformed envelope (error page, rate-limit JSON, shape change) — neither
+     key present means we cannot trust this as a real traffic picture at all */
+  if (!Array.isArray(j.aircraft) && !Array.isArray(j.ac)) throw new Error("malformed adsb envelope");
+  const raw = Array.isArray(j.aircraft) ? j.aircraft : (j.ac as Record<string, unknown>[]);
   return { list: normalizeAircraft(raw, lat, lon), live: true };
 }
 
@@ -389,11 +392,20 @@ export async function fetchWeather(lat: number, lon: number): Promise<Weather> {
     if (!res.ok) throw new Error(`http ${res.status}`);
     const j = (await res.json()) as { current?: Record<string, number> };
     const c = j.current ?? {};
+    /* a missing/non-finite wind field means the envelope cannot be trusted —
+     fall back rather than issuing physics against a synthetic calm zero */
+    if (
+      !Number.isFinite(c.wind_speed_10m) ||
+      !Number.isFinite(c.wind_direction_10m) ||
+      !Number.isFinite(c.wind_gusts_10m)
+    ) {
+      throw new Error("malformed weather envelope");
+    }
     return {
       tempC: c.temperature_2m ?? 0,
-      windKmh: c.wind_speed_10m ?? 0,
-      windDirDeg: c.wind_direction_10m ?? 0,
-      gustsKmh: c.wind_gusts_10m ?? 0,
+      windKmh: c.wind_speed_10m,
+      windDirDeg: c.wind_direction_10m,
+      gustsKmh: c.wind_gusts_10m,
       cloudCoverPct: c.cloud_cover ?? 0,
       visibilityM: c.visibility ?? 0,
       live: true,

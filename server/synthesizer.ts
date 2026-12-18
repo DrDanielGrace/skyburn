@@ -25,6 +25,8 @@ export interface SynthesizeInput {
   telemetry: SkyTelemetry;
   /** Explicit scenario chosen by a UI chip — wins over detected intent. */
   scenario?: Intent;
+  /** Exact target callsign from a cockpit lock action — wins over extraction. */
+  callsign?: string;
 }
 
 export function detectIntent(prompt: string): Intent {
@@ -142,7 +144,7 @@ const targetsJson = (tel: SkyTelemetry): string =>
   });
 
 const radarStatement = (tel: SkyTelemetry, name = "radar"): string =>
-  `${name} = TacticalRadarCanvas(${q(tel.sector.name)}, ${tel.sector.lat}, ${tel.sector.lon}, 120, ${
+  `${name} = TacticalRadarCanvas(${q(tel.sector.id)}, ${tel.sector.lat}, ${tel.sector.lon}, 120, ${
     Math.round(tel.weather.windKmh)
   }, ${Math.round(tel.weather.windDirDeg)}, ${q(
     tel.satellites[0] ? `${tel.satellites[0].name} ${tel.satellites[0].altKm} km` : "no satellite",
@@ -150,7 +152,7 @@ const radarStatement = (tel: SkyTelemetry, name = "radar"): string =>
 
 const stripStatements = (tel: SkyTelemetry): string[] => {
   const iss = tel.satellites[0];
-  const next = tel.nextVisiblePass ?? tel.passes[0];
+  const next = tel.nextVisiblePass;
   return [
     `strip = TelemetryStrip([t1, t2, t3, t4])`,
     `t1 = TelemetryTile("Live aircraft", ${q(String(tel.aircraft.count))}, ${q(
@@ -159,9 +161,9 @@ const stripStatements = (tel: SkyTelemetry): string[] => {
     `t2 = TelemetryTile(${q(iss ? iss.name.split(" ")[0] : "Satellite")}, ${q(
       iss ? `${iss.altKm} km` : "—",
     )}, ${q(iss ? `${iss.velKmS} km/s` : "no fix")}, "accent")`,
-    `t3 = TelemetryTile("Surface wind", ${q(`${Math.round(tel.weather.windKmh)} km/h`)}, ${q(
-      tel.weather.live ? `gusts ${Math.round(tel.weather.gustsKmh)} km/h ${compass(tel.weather.windDirDeg)}` : "wx offline",
-    )}, ${q(tel.weather.gustsKmh > 45 ? "danger" : tel.weather.windKmh > 25 ? "warn" : "ok")})`,
+    `t3 = TelemetryTile("Surface wind", ${q(tel.weather.live ? `${Math.round(tel.weather.windKmh)} km/h` : "Unavailable")}, ${q(
+      tel.weather.live ? `gusts ${Math.round(tel.weather.gustsKmh)} km/h ${compass(tel.weather.windDirDeg)}` : "feed offline",
+    )}, ${q(!tel.weather.live ? "warn" : tel.weather.gustsKmh > 45 ? "danger" : tel.weather.windKmh > 25 ? "warn" : "ok")})`,
     `t4 = TelemetryTile("Next visible pass", ${q(
       next ? localTime(next.culmIso, tel.sector.tz) : "—",
     )}, ${q(
@@ -227,29 +229,21 @@ const commonActions = (sector: string): string[] => [
 
 function hudDeck(tel: SkyTelemetry): string {
   const iss = tel.satellites[0];
-  const status = tel.aircraft.live && tel.live.tle ? "GO" : "CAUTION";
-  const readiness = tel.aircraft.live ? (tel.aircraft.count > 30 ? 96 : 84) : 42;
   return [
     `$wind = ${Math.round(tel.weather.windKmh)}`,
     `$altitude = ${iss ? Math.round(iss.altKm * 10) / 10 : 0}`,
     `$payload = 0`,
-    `root = CockpitDeck(${q(`SkyBurn — ${tel.sector.id} Live Glass Cockpit`)}, ${q(
-      `${tel.sector.id} · Live Radar, Orbit & Wind`,
-    )}, "hud", ${q(tel.sector.id)}, [banner, arena, strip, radar, globe, pfd, actions])`,
+    `root = CockpitDeck(${q(`${tel.sector.id} · Live Radar, Orbit & Wind`)}, ${q(
+      tel.aircraft.live && tel.live.tle && tel.weather.live
+        ? `Live feeds nominal — ${tel.aircraft.count} contacts on scope`
+        : `Degraded feed — unaffected instruments keep live data`,
+    )}, "hud", ${q(tel.sector.id)}, [globe, radar, arena, pfd, strip])`,
     `arena = LaunchSequenceArena(${q(tel.sector.id)}, ${q(tel.sector.name)})`,
-    `banner = MasterCautionBanner(${q(status)}, ${readiness}, ${q(
-      `${tel.aircraft.count} live contacts on scope`,
-    )}, ${q(
-      tel.aircraft.live
-        ? `ADS-B · TLE · wind — all streaming live.`
-        : `Some feeds degraded — embedded fallback marked.`,
-    )}, ${q(tel.sector.id)})`,
     ...stripStatements(tel),
     radarStatement(tel),
     globeStatement(tel),
     `pfd = ArtificialHorizonPFD($wind, $altitude, $payload, ${Math.round(tel.weather.windKmh)}, 90)`,
     offlineNote(tel) ?? "",
-    ...commonActions(tel.sector.id),
     "",
   ]
     .filter(Boolean)
@@ -296,7 +290,6 @@ function tcasStatus(distNm: number, altFt: number): { label: string; tone: strin
 function aircraftDeck(tel: SkyTelemetry, callsign: string): string {
   const norm = callsign.replace(/[^A-Z0-9]/gi, "").toUpperCase();
   const ac = tel.aircraft.list.find((a) => a.callsign.replace(/[^A-Z0-9]/gi, "").toUpperCase() === norm)
-    ?? tel.aircraft.list.find((a) => a.callsign.replace(/[^A-Z0-9]/gi, "").toUpperCase().startsWith(norm))
     ?? null;
   /* unknown callsign — nearest contact stands in, clearly labelled */
   const target = ac ?? tel.aircraft.list[0] ?? null;
@@ -415,7 +408,7 @@ export function synthesize(input: SynthesizeInput): { intent: Intent; program: s
     case "radar":
       return { intent, program: radarDeck(tel) };
     case "aircraft":
-      return { intent, program: aircraftDeck(tel, extractCallsign(input.prompt) ?? "") };
+      return { intent, program: aircraftDeck(tel, input.callsign ?? extractCallsign(input.prompt) ?? "") };
     default:
       return { intent: "hud", program: hudDeck(tel) };
   }

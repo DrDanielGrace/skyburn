@@ -1020,3 +1020,39 @@ pre a { color: var(--accent); }
   .card::after, .cg-tile::after, .track-card::after, .kpi::after { transition: none; }
   .cg-float-tip { transition: none; }
 }
+
+/* ---------- calm Linear-style rail (overrides) ---------- */
+.cg-nav {
+  border-radius: 8px;
+  padding-block: 7px;
+  font-size: 13px;
+  position: relative;
+  color: var(--text-muted);
+}
+.cg-nav:hover { color: var(--text-secondary); background: var(--surface-subtle, var(--surface-hover)); }
+.cg-nav[aria-current="page"] {
+  background: transparent;
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: none;
+}
+.cg-nav[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  top: 20%;
+  bottom: 20%;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.cg-nav[aria-current="page"] .cg-nav-ic { color: var(--accent); }
+.cg-nav .cg-pip { display: none; }
+@media (max-width: 900px) {
+  .cg-app.is-collapsed .cg-rail.is-open .cg-nav .cg-nav-text { display: inline; }
+}
+@media (max-width: 900px) {
+  .cg-app.is-collapsed .cg-rail.is-open .cg-nav { justify-content: flex-start; padding-inline: 10px; }
+  .cg-app.is-collapsed .cg-rail.is-open .cg-nav-label { display: block; text-align: left; padding-inline: 10px; font-size: 10.5px; }
+  .cg-app.is-collapsed .cg-rail.is-open .cg-brand-cap { display: block; }
+}

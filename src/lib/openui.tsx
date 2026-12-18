@@ -10,9 +10,10 @@ import {
   type ActionPlan,
 } from "@openuidev/react-lang";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Plane, Satellite, ScanLine } from "lucide-react";
 import { z } from "zod/v4";
 import { safeHttpsUrl } from "./url";
-import { playAirspaceAbort, playClearanceGranted, playRadarPing, playSwitchClick, playTargetLock, playTrafficAdvisory } from "./audio";
+import { playAirspaceAbort, playClearanceGranted, playRadarPing, playSwitchClick, playTargetLock, speakCallout } from "./audio";
 
 const API = "/api/openui/skyburn";
 
@@ -20,6 +21,13 @@ const toneEnum = z.enum(["ok", "warn", "danger", "gold", "accent"]);
 const toneClass = (t?: string) => `tone-${t ?? "accent"}`;
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/* lang-core 1.3.0 ignores bare action-shaped objects — a real ActionPlan with
+   custom_action steps is what actually dispatches to the host handler. */
+type CockpitActionName = "LockAircraft" | "FocusSatellite" | "SwitchSector";
+const cockpitAction = (name: CockpitActionName, params: Record<string, string>): ActionPlan => ({
+  steps: [{ type: "custom_action", name, params } as ActionPlan["steps"][number]],
+});
 
 /* ------------------------------------------------------------------ */
 /* Custom actions — written as @Name(...) steps inside programs        */
@@ -346,10 +354,43 @@ const TacticalRadarCanvas = defineComponent({
           ctx.moveTo(x, y);
           ctx.lineTo(x + Math.cos(hv) * vlen, y + Math.sin(hv) * vlen);
           ctx.stroke();
-          if (t.cs !== "—") {
-            ctx.fillStyle = isLocked ? cGold : cMuted;
+        }
+
+        /* callsign labels — decluttered: the locked/hovered target always wins
+           its slot first, then remaining labels paint only where they don't
+           overlap an already-reserved box. every dot stays clickable. */
+        {
+          const reserved: { x1: number; y1: number; x2: number; y2: number }[] = [];
+          const overlaps = (bx: number, by: number, bw: number, bh: number) =>
+            reserved.some((r) => bx < r.x2 && bx + bw > r.x1 && by < r.y2 && by + bh > r.y1);
+          const draw = (x: number, y: number, t: RadarTarget, hot: boolean) => {
+            const bx = x + 6;
+            const by = y - 15;
+            const bw = t.cs.length * 5.6 + 4;
+            const bh = 11;
+            if (!hot && overlaps(bx, by, bw, bh)) return;
+            reserved.push({ x1: bx, y1: by, x2: bx + bw, y2: by + bh });
+            ctx.fillStyle = hot ? cGold : cMuted;
             ctx.font = "9px 'JetBrains Mono', monospace";
-            ctx.fillText(t.cs, x + 6, y - 5);
+            ctx.fillText(t.cs, bx, y - 5);
+          };
+          const hov2 = hoverRef.current;
+          let hovT: RadarTarget | null = null;
+          if (hov2) {
+            let hd = 16;
+            for (const b of blipPos) {
+              const d = Math.hypot(b.x - hov2.x, b.y - hov2.y);
+              if (d < hd) { hd = d; hovT = b.t; }
+            }
+          }
+          for (const b of blipPos) {
+            if (b.t.cs === "—") continue;
+            if (locked?.cs === b.t.cs || hovT?.cs === b.t.cs) draw(b.x, b.y, b.t, true);
+          }
+          for (const b of blipPos) {
+            if (b.t.cs === "—") continue;
+            if (locked?.cs === b.t.cs || hovT?.cs === b.t.cs) continue;
+            draw(b.x, b.y, b.t, false);
           }
         }
 
@@ -464,10 +505,7 @@ const TacticalRadarCanvas = defineComponent({
       if (best) {
         playTargetLock();
         /* stream the full target-lock deck for this exact live aircraft */
-        void triggerAction(`Lock onto live aircraft ${best.cs}`, undefined, {
-          type: "LockAircraft",
-          params: { callsign: best.cs },
-        });
+        void triggerAction(`Lock onto live aircraft ${best.cs}`, undefined, cockpitAction("LockAircraft", { callsign: best.cs }));
       }
     };
 
@@ -483,11 +521,11 @@ const TacticalRadarCanvas = defineComponent({
       <div className="sb-card sb-radar" {...bindSource?.()}>
         <div className="sb-card-head">
           <div>
-            <div className="sb-card-eyebrow">Tactical scope · {props.sectorName}</div>
-            <h3 className="sb-card-title">{props.issLabel} · {targets.aircraft.length} contacts</h3>
+            <div className="sb-card-eyebrow">{props.sectorName}</div>
+            <h3 className="sb-card-title">Radar</h3>
           </div>
           <span className={`sb-badge ${targets.aircraft.length ? "sb-badge-ok" : "sb-badge-warn"}`}>
-            {targets.aircraft.length ? "LIVE SWEEP" : "NO CONTACTS"}
+            {targets.aircraft.length ? `${targets.aircraft.length} live` : "No contacts"}
           </span>
         </div>
         <canvas ref={canvasRef} className="sb-radar-canvas" onClick={onClick} onMouseMove={onHover} onMouseLeave={clearHover} aria-label="ADS-B radar scope" />
@@ -712,10 +750,10 @@ const ArtificialHorizonPFD = defineComponent({
       <div className="sb-card sb-pfd" {...bindSource?.()}>
         <div className="sb-card-head">
           <div>
-            <div className="sb-card-eyebrow">Primary flight display</div>
-            <h3 className="sb-card-title">Grab it · fly it</h3>
+            <div className="sb-card-eyebrow">PFD</div>
+            <h3 className="sb-card-title">Fly by hand</h3>
           </div>
-          <span className="sb-badge sb-badge-accent">{flight.flying ? "FLYING" : "PFD"}</span>
+          <span className="sb-badge sb-badge-accent">{flight.flying ? "Flying" : "PFD"}</span>
         </div>
         <div
           className="sb-pfd-stick"
@@ -731,12 +769,12 @@ const ArtificialHorizonPFD = defineComponent({
           <HorizonSvg pitch={flight.pitch} roll={flight.roll} speedKmh={flight.speed} altitudeM={flight.alt} headingDeg={flight.hdg} />
         </div>
         <div className="sb-pfd-hintrow">
-          <span className="sb-pfd-hint mono">{flight.flying ? `THR ${Math.round(flight.throttle)}%` : "Drag horizon to fly"}</span>
+          <span className="sb-pfd-hint mono">{flight.flying ? "Flying — auto-level to reset" : "Drag horizon to fly"}</span>
         </div>
         <div className="sb-pfd-controls">
           <div className="sb-pfd-pads">
             <button className="sb-pfd-pad" onClick={() => nudge(-9, 0)} aria-label="Bank left">◀ Bank</button>
-            <button className="sb-pfd-pad is-gold" onClick={autoLevel} aria-label="Auto-level">⌖ Auto-Level</button>
+            <button className="sb-pfd-pad is-gold" onClick={autoLevel} aria-label="Level wings">⌖ Level</button>
             <button className="sb-pfd-pad" onClick={() => nudge(9, 0)} aria-label="Bank right">Bank ▶</button>
             <button className="sb-pfd-pad" onClick={() => nudge(0, 5)} aria-label="Climb">▲ Climb</button>
             <button className="sb-pfd-pad" onClick={() => nudge(0, -5)} aria-label="Dive">▼ Dive</button>
@@ -768,10 +806,21 @@ interface LaunchOutcome {
   status: number;
   code?: string;
   reason?: string;
-  release?: { releaseId?: string; signature?: string };
+  gates?: { gate: number; result: string }[];
+  release?: { clearanceId?: string; signature?: string };
 }
 
-const LAUNCH_STEPS = ["T-3 · CHECKING AIRSPACE…", "T-2 · WIND & BATTERY…", "T-1 · SERVER 4-GATE CHECK…"];
+/* Honest preflight outcome wording — names the actual blocking gate, never
+   claims airspace or takeoff. gates 1–4 map to what is being assessed. */
+function preflightLabel(j: { ok?: boolean; gates?: { gate: number; result: string }[]; code?: string }): string {
+  const gate = j.gates?.find((g) => g.result === "blocked")?.gate;
+  return j.ok
+    ? "Simulation passed"
+    : (gate && ["", "Aircraft limits", "Wind conditions", "Battery reserve", "Nearby traffic"][gate]) ||
+      (j.code === "FEED_UNAVAILABLE" ? "Cannot assess" : "Check unavailable");
+}
+
+const LAUNCH_STEPS = ["3 · Prepare", "2 · Stand by", "1 · Check"];
 
 const LaunchSequenceArena = defineComponent({
   name: "LaunchSequenceArena",
@@ -788,13 +837,20 @@ const LaunchSequenceArena = defineComponent({
     const [busy, setBusy] = useState(false);
     const triggerAction = useTriggerAction();
     const timersRef = useRef<number[]>([]);
+    const missionRef = useRef(0);
+    const [scrambleStatus, setScrambleStatus] = useState<string | null>(null);
 
-    useEffect(() => () => { timersRef.current.forEach((t) => window.clearTimeout(t)); }, []);
+    useEffect(() => () => {
+      missionRef.current++;
+      timersRef.current.forEach(window.clearTimeout.bind(window));
+    }, [props.sectorId]);
 
     const launch = () => {
       if (busy) return;
+      const mission = ++missionRef.current;
       setBusy(true);
       setOutcome(null);
+      setScrambleStatus(null);
       setPhase("countdown");
       setStep(0);
       playSwitchClick();
@@ -820,26 +876,28 @@ const LaunchSequenceArena = defineComponent({
                 }),
               });
               const j = await r.json();
-              const oc: LaunchOutcome = { ok: r.ok && !!j.ok, status: r.status, code: j.code, reason: j.reason, release: j.release };
+              if (mission !== missionRef.current) return; /* superseded by a newer mission */
+              const oc: LaunchOutcome = { ok: r.ok && !!j.ok, status: r.status, code: j.code, reason: j.reason, gates: Array.isArray(j.gates) ? j.gates : undefined, release: j.release };
               setOutcome(oc);
               setPhase("done");
               if (oc.ok) {
                 playClearanceGranted();
               } else {
-                const airspaceBlocked = Array.isArray(j.gates) && j.gates.some((g: { gate: number; result: string }) => g.gate === 4 && g.result === "blocked");
-                if (airspaceBlocked) {
-                  playTrafficAdvisory();
-                  window.setTimeout(() => playAirspaceAbort(), 1500);
-                } else {
+                const blockedGate = Array.isArray(j.gates) ? j.gates.find((g: { gate: number; result: string }) => g.result === "blocked")?.gate : undefined;
+                if (blockedGate === 4) {
+                  /* genuine nearby-traffic block: traffic advisory then abort */
                   playAirspaceAbort();
+                } else {
+                  speakCallout(preflightLabel(j), "caution");
                 }
               }
             } catch {
+              if (mission !== missionRef.current) return;
               setOutcome({ ok: false, status: 0, code: "NET_ERR", reason: "dispatch server unreachable" });
               setPhase("done");
-              playAirspaceAbort();
+              speakCallout("Check unavailable", "caution");
             } finally {
-              setBusy(false);
+              if (mission === missionRef.current) setBusy(false);
             }
           })();
         }, 2200),
@@ -848,49 +906,44 @@ const LaunchSequenceArena = defineComponent({
 
     const scramble = async () => {
       if (busy) return;
+      const mission = ++missionRef.current;
       setBusy(true);
-      playTargetLock();
+      setScrambleStatus(null);
       try {
         const r = await fetch(`${API}/telemetry?sector=${encodeURIComponent(props.sectorId)}`, { cache: "no-store" });
+        if (mission !== missionRef.current) return;
+        if (!r.ok) {
+          setScrambleStatus("Traffic feed offline. Try again.");
+          return;
+        }
         const j = await r.json();
+        if (mission !== missionRef.current) return;
+        const feedLive = j?.aircraft?.live !== false;
         const list: { callsign: string; distNm: number }[] = Array.isArray(j?.aircraft?.list) ? j.aircraft.list : [];
         const nearest = list.filter((a) => a.callsign && a.callsign !== "—").sort((a, b) => a.distNm - b.distNm)[0];
         if (nearest) {
-          void triggerAction(`Lock onto live aircraft ${nearest.callsign}`, undefined, {
-            type: "LockAircraft",
-            params: { callsign: nearest.callsign },
-          });
+          setScrambleStatus(null);
+          void triggerAction(`Lock onto live aircraft ${nearest.callsign}`, undefined, cockpitAction("LockAircraft", { callsign: nearest.callsign }));
+        } else {
+          setScrambleStatus(feedLive ? "No aircraft in range." : "Traffic feed offline. Try again.");
         }
       } catch {
-        /* offline — nothing to scramble onto */
+        if (mission === missionRef.current) setScrambleStatus("Traffic feed offline. Try again.");
       } finally {
-        setBusy(false);
+        if (mission === missionRef.current) setBusy(false);
       }
     };
 
     const trackIss = () => {
       if (busy) return;
-      void triggerAction("Focus ISS orbital pass", undefined, {
-        type: "FocusSatellite",
-        params: { name: "ISS" },
-      });
+      void triggerAction("Focus ISS orbital pass", undefined, cockpitAction("FocusSatellite", { name: "ISS" }));
     };
 
     return (
       <div className="sb-card sb-launch-arena" {...bindSource?.()}>
-        <div className="sb-card-head">
-          <div>
-            <div className="sb-card-eyebrow">Mission action bar · {props.sectorName}</div>
-            <h3 className="sb-card-title">Fly it for real</h3>
-          </div>
-          <span className={`sb-badge ${phase === "countdown" ? "sb-badge-warn" : "sb-badge-ok"}`}>
-            {phase === "countdown" ? "COUNTING" : "LIVE"}
-          </span>
-        </div>
-
         {phase === "countdown" ? (
           <div className="sb-launch-countdown" aria-live="polite">
-            <div className="sb-launch-t mono">{"3·2·1".split("·")[step]}</div>
+            <div className="sb-launch-t mono">{["3", "2", "1"][step]}</div>
             <div className="sb-launch-step mono">{LAUNCH_STEPS[step]}</div>
             <div className="sb-launch-ring" style={{ "--sb-step": step } as React.CSSProperties} />
           </div>
@@ -899,33 +952,36 @@ const LaunchSequenceArena = defineComponent({
         {phase === "done" && outcome ? (
           <div className={`sb-launch-stamp ${outcome.ok ? "cleared" : "aborted"}`} aria-live="polite">
             <div className="sb-launch-stamp-title">
-              {outcome.ok ? `CLEARED FOR TAKEOFF · ${outcome.release?.releaseId ?? "FLR"}` : outcome.status === 403 ? "ABORT · AIRSPACE VIOLATION" : "ABORT · NO-GO"}
+              {outcome.ok
+                ? `Simulation passed · ${outcome.release?.clearanceId ?? "FLR"}`
+                : `No-go · ${preflightLabel({ ok: outcome.ok, code: outcome.code, gates: outcome.gates })}`}
             </div>
             <div className="sb-launch-stamp-sub mono">
               {outcome.ok
-                ? "server signed the release — all 4 gates green"
-                : `${outcome.code ?? "BLOCKED"} — ${outcome.reason ?? "server enforced the gate"}`}
+                ? "server signed the simulated release — all 4 gates green"
+                : outcome.reason ?? outcome.code ?? "server enforced the gate"}
             </div>
           </div>
+        ) : null}
+        {scrambleStatus ? (
+          <div className="sb-scramble-status mono" aria-live="polite">{scrambleStatus}</div>
         ) : null}
 
         <div className="sb-launch-pads">
           <button className="sb-launch-pad go" onClick={() => void launch()} disabled={busy}>
-            <span className="sb-launch-pad-icon">🚀</span>
-            <span className="sb-launch-pad-label">LIVE LAUNCH</span>
-            <span className="sb-launch-pad-sub mono">3 · 2 · 1 · real 4-gate check</span>
+            <ScanLine size={17} aria-hidden />
+            <span className="sb-launch-pad-label">Run preflight</span>
           </button>
           <button className="sb-launch-pad scramble" onClick={() => void scramble()} disabled={busy}>
-            <span className="sb-launch-pad-icon">⚡</span>
-            <span className="sb-launch-pad-label">SCRAMBLE</span>
-            <span className="sb-launch-pad-sub mono">lock nearest live plane</span>
+            <Plane size={17} aria-hidden />
+            <span className="sb-launch-pad-label">Nearest plane</span>
           </button>
           <button className="sb-launch-pad iss" onClick={trackIss} disabled={busy}>
-            <span className="sb-launch-pad-icon">🛰️</span>
-            <span className="sb-launch-pad-label">TRACK ISS</span>
-            <span className="sb-launch-pad-sub mono">snap globe · orbital pass</span>
+            <Satellite size={17} aria-hidden />
+            <span className="sb-launch-pad-label">Track ISS</span>
           </button>
         </div>
+        <div className="sb-arena-note">Simulation — checks live wind, traffic and battery. Nothing flies.</div>
       </div>
     );
   },
@@ -1095,15 +1151,13 @@ const DroneDispatchWorkbench = defineComponent({
         });
         if (r.ok && j.ok) {
           playClearanceGranted();
-        } else if (r.status === 403) {
-          /* GPWS chain: traffic advisory first when airspace proximity is
-             the blocking gate, then the abort callout on top. */
-          const airspaceBlocked = Array.isArray(j.gates) && j.gates.some((g: { gate: number; result: string }) => g.gate === 4 && g.result === "blocked");
-          if (airspaceBlocked) {
-            playTrafficAdvisory();
-            window.setTimeout(() => playAirspaceAbort(), 1500);
-          } else {
+        } else {
+          const blockedGate = Array.isArray(j.gates) ? j.gates.find((g: { gate: number; result: string }) => g.result === "blocked")?.gate : undefined;
+          if (blockedGate === 4) {
+            /* genuine nearby-traffic block: traffic advisory then abort */
             playAirspaceAbort();
+          } else {
+            speakCallout(preflightLabel(j), "caution");
           }
         }
       } catch {
@@ -1295,7 +1349,9 @@ const DroneDispatchWorkbench = defineComponent({
         {outcome ? (
           <div className={`sb-clearance ${outcome.ok ? "" : "blocked"}`}>
             <div className="sb-clearance-title">
-              {outcome.ok ? "FLIGHT RELEASE ISSUED" : `DISPATCH BLOCKED — HTTP ${outcome.status} ${outcome.code ?? ""}`}
+              {outcome.ok
+                ? `Simulation passed · ${outcome.release?.clearanceId ?? "FLR"}`
+                : `No-go · ${preflightLabel({ ok: outcome.ok, code: outcome.code, gates })}`}
             </div>
             {outcome.release ? (
               <>
@@ -1304,7 +1360,7 @@ const DroneDispatchWorkbench = defineComponent({
                 <div className="sb-clearance-row mono"><span>ledger</span><b>#{outcome.release.ledgerIndex} · {outcome.release.ledgerHash.slice(0, 20)}…</b></div>
               </>
             ) : (
-              <div className="sb-clearance-row"><span>reason</span><b>{outcome.reason ?? "—"}</b></div>
+              <div className="sb-clearance-row"><span>reason</span><b>{outcome.reason ?? outcome.code ?? "Check unavailable"}</b></div>
             )}
           </div>
         ) : null}
@@ -1498,18 +1554,32 @@ const CITY_PINS: { id: string; lat: number; lon: number }[] = [
 /* Coarse stylized continent outlines ([lat, lon] rings) — enough to read
    Lagos/West Africa, London, New York and Tokyo at a glance. */
 const CONTINENTS: [number, number][][] = [
-  /* Africa */
-  [[35,-6],[37,10],[32,32],[20,37],[11,51],[-1,41],[-12,40],[-26,33],[-34,19],[-28,16],[-18,12],[-5,9],[4,-7],[5,-13],[15,-17],[23,-16],[30,-10],[35,-6]],
-  /* Europe */
-  [[36,-6],[38,-9],[43,-9],[44,-1],[47,-2],[50,-5],[51,1],[54,8],[58,6],[62,6],[70,19],[70,29],[66,33],[60,28],[56,21],[54,18],[48,14],[45,14],[41,19],[38,23],[36,23],[37,15],[40,9],[38,0],[36,-6]],
-  /* North America */
-  [[70,-160],[71,-125],[71,-95],[73,-80],[60,-64],[50,-60],[45,-70],[35,-76],[26,-80],[19,-96],[16,-95],[20,-105],[30,-114],[40,-124],[49,-125],[55,-132],[60,-148],[65,-168],[70,-160]],
-  /* South America */
-  [[11,-74],[6,-52],[-5,-35],[-20,-40],[-38,-62],[-52,-70],[-45,-73],[-30,-71],[-15,-75],[-5,-80],[5,-77],[11,-74]],
-  /* Asia */
-  [[70,30],[71,60],[75,100],[73,140],[66,170],[60,162],[55,138],[46,141],[35,129],[30,122],[22,108],[9,105],[2,100],[8,78],[20,72],[25,58],[30,50],[36,36],[41,28],[48,30],[58,30],[70,30]],
+  /* Africa — Med coast, Red Sea, Horn, Gulf of Guinea bite, Dakar bulge */
+  [[35.7,-5.9],[35,1],[36.9,8.5],[37.2,10.2],[34,11.5],[32.9,13.2],[32.1,15.3],[30.3,19.5],[32.9,22],[31.3,25],[31.3,30],[31.5,34.2],[29.9,32.6],[28,33.5],[24,35.5],[20,37.2],[17.5,38.5],[15,40],[12.5,43.5],[11.8,51.2],[10.5,51],[5,48.3],[2,45.6],[-1,41.5],[-6,39.2],[-10.5,40.5],[-15,40.6],[-18,36.9],[-20,34.9],[-23.5,35.5],[-26,32.8],[-29,31.1],[-31.5,29.1],[-34,25.7],[-34.8,20],[-33.9,18.4],[-30.5,17.4],[-28.5,16.4],[-26,15.3],[-22,14.4],[-17.5,11.8],[-15.5,12.3],[-12.5,13.4],[-8.9,13.2],[-6,12.2],[-3.9,11.3],[-1,9],[2.3,9.7],[3.8,9.2],[4.2,8.5],[4.5,7],[4.6,6.2],[5.2,5],[6.2,2.8],[6.1,1.2],[5.9,0.3],[5.2,-1.6],[5.1,-3.2],[5.3,-4.1],[6.3,-5.5],[5.2,-6.9],[4.3,-7.5],[5.2,-9],[6.9,-11.5],[8.5,-13.2],[9.9,-13.7],[11,-15.5],[12.4,-16.8],[14.7,-17.4],[16,-16.5],[18.1,-16.1],[20.8,-17],[23.7,-15.9],[26,-14.3],[27.7,-13],[28.7,-11.5],[31,-9.7],[32.5,-9.2],[33.6,-8.6],[35.1,-6.8],[35.7,-5.9]],
+  /* Europe — Iberia, France, Norway, Baltic, Italy boot, Greece; interior cut hidden under Asia */
+  [[36,-5.5],[36.8,-2],[38.5,-0.3],[39.6,0],[40.5,0.9],[41.4,2.2],[42.4,3.2],[43.2,3],[43.4,5],[43.3,6.9],[44.3,8.8],[44.1,10],[42.8,11],[41.2,13.5],[40.6,14.5],[40,15.5],[39,16.5],[38.2,15.8],[38.7,16.5],[40.2,18.4],[41.2,16.6],[41.9,15.4],[42.5,14.3],[43.6,13.5],[44.3,12.3],[45.5,13.7],[45.4,13.9],[43.5,16],[41.9,18.4],[40.6,19.4],[39.7,19.9],[38.2,20.5],[37.4,22.2],[36.7,22.4],[36.9,22.9],[38,23.2],[38.3,23.8],[38,24.6],[39,23],[40.3,23.3],[40.9,24.4],[41,25.4],[40.9,29],[41.2,29.2],[43.4,28.2],[44.6,29],[45.6,29.7],[46.3,30.8],[46.5,32],[45.6,34],[45.3,36.5],[46.7,37.5],[47.2,39],[48.5,41],[50,40],[52,38],[54,32],[56,28],[56.5,24.5],[55.5,21],[54.7,18.7],[54.3,15.5],[53.9,14.2],[54.4,12.2],[54.8,9.7],[56,10.3],[57.7,10.6],[58.3,8.2],[58,7],[59,5.3],[60.5,5],[62.1,5.7],[63.5,9],[65.2,11.5],[67,14],[68.4,15.5],[70,19],[71,25.9],[70.5,28.5],[70.3,31],[69.3,33.5],[67.5,32.7],[66,33.5],[64.8,34.6],[64.2,36.5],[65.5,38],[67.5,41],[68.5,45],[68.5,50],[68,54],[69,58],[70,60],[68,62],[64,60],[60,58],[56,55],[52,50],[49,45],[46,42],[44,38],[42,33],[40,27],[38,20],[37,12],[36,5],[35.5,-2],[36,-5.5]],
+  /* Asia — Arabia, India triangle, SE Asia, China coast, Korea, Siberia; interior hidden under Europe */
+  [[29.5,32.5],[31.3,32.3],[31.5,34.3],[33.3,35.5],[34.6,35.9],[36.2,36],[36.6,34.5],[36.9,30.5],[37,27.5],[38.3,26.8],[39.2,26.2],[40.2,25.9],[41.2,29.2],[41.7,32.5],[41.6,36],[41.3,39],[42,41.5],[43.5,40],[44.3,38.5],[45.3,37],[46.5,38.5],[47.3,46.5],[46.3,48],[45.5,47.5],[44,50.5],[42.5,52.5],[41.5,53.5],[42.8,54.3],[44.5,53.8],[46.5,52],[49,47],[51,50.5],[52.5,54],[55,55],[58,57],[62,60],[66,66],[69,68],[72,66],[73,72.5],[75,80],[76,88],[77.5,95],[75.5,102],[74,110],[73,113],[72.5,120],[73,127],[71.5,132],[71,140],[70,150],[69.5,158],[66.5,170],[64.5,173],[62,165],[62.5,162],[60,163],[58,162],[56.5,156.5],[53,155.8],[51,156.8],[49.5,155],[47.5,153],[46.5,143],[44,140.5],[42.6,132.9],[42.3,130.6],[40,127.8],[38.8,125],[39.5,121.7],[38,118.8],[37.5,122.5],[36.9,122.5],[35,119.3],[34.5,120.3],[31,121.8],[30,121.5],[28,121.3],[25.5,119.8],[24,118],[22.5,114.5],[21.5,110.5],[20,110.5],[18.5,105.8],[17,106.8],[15.5,108.8],[13,109.3],[10.5,107],[9.5,106.8],[8.8,105],[7.8,104],[9,103.5],[11,103.5],[12.5,101],[13.5,100.3],[10,98.6],[8,98.5],[11,99],[13,99.5],[15,97.8],[16,94.5],[17.5,94.5],[20.5,92.8],[22,91.5],[21.7,89.5],[21.5,87.8],[20,86.5],[18,84],[16,82],[14.5,80.2],[13,80.3],[11,79.8],[9.5,78.8],[8.1,77.3],[9.5,76.3],[11.5,75.5],[14.5,74.2],[17,73.2],[19,72.8],[20.7,71.9],[22.2,69],[23,68.5],[24.5,67.3],[25.2,63.3],[25.3,61.6],[26.5,57.9],[26.2,56.3],[27.3,56.7],[28.5,51.1],[29.2,50.3],[30,48.9],[29.8,48.5],[28.5,48.8],[26.2,50.6],[24.7,54],[22.5,59.8],[20.5,58.8],[18.9,57.8],[17.2,55.2],[15.2,51.8],[13.8,48.2],[12.7,45],[12.8,43.6],[15,42.7],[17,41.8],[20,40],[22,39],[24,37.5],[26,36],[28,34.8],[29.5,32.5]],
+  /* North America — Alaska to Panama, Florida, Gulf, Baja */
+  [[68,-165],[70,-160],[71,-156],[70.5,-148],[70,-140],[69.5,-128],[69,-115],[68.5,-108],[68,-97],[66,-90],[64,-87],[62,-82],[60,-77],[58,-76],[55,-79],[52,-79],[51,-80],[52,-68],[50,-64],[47,-60],[45.5,-64],[45,-67],[44,-69],[42,-70.5],[40.5,-74],[38,-75],[35,-75.5],[34,-77],[32,-79],[30,-81],[28,-80.5],[25.5,-80],[25,-80.5],[26,-82],[27.5,-82.7],[29.5,-83.5],[30,-84.5],[29.8,-85.5],[30.3,-87.5],[30.2,-89],[29.3,-90.5],[29.5,-92],[29.7,-94],[27.8,-97],[25.9,-97.2],[23,-97.8],[21,-97],[19,-96.3],[18.5,-92],[18.8,-91.5],[21.5,-90.3],[21.3,-86.8],[19.5,-87.5],[17.5,-88.3],[16,-88.8],[15.9,-85.8],[15,-83.5],[12,-83.5],[9.5,-82.5],[9,-79.8],[8.5,-77.3],[7.5,-78],[7.8,-80.5],[7.5,-81.5],[9,-84.5],[11,-86],[13,-87.8],[14,-91],[15.5,-93.5],[16.5,-95],[17.8,-101],[19,-104.5],[21,-105.8],[23,-106.3],[24.5,-108],[26.5,-110],[28.5,-111],[30.5,-113],[31.8,-114.5],[31,-116.5],[28.5,-114],[26,-110.5],[24,-108],[23,-106.3],[22.9,-105.9],[23,-110],[25.5,-112],[27,-114.5],[29,-115.5],[31.5,-116.7],[32.6,-117.2],[34.3,-119.8],[35.3,-120.9],[36.6,-121.9],[38,-123.3],[40.5,-124.3],[43,-124.2],[46.2,-124],[48.4,-124.7],[49,-126.5],[51.5,-128],[53.5,-130.5],[55,-132],[56.5,-134.5],[58,-136.8],[59.5,-139.5],[60,-141.5],[59.8,-144],[58.5,-148],[60,-146.5],[60.8,-148.5],[59.5,-151.5],[58.5,-153],[57.5,-154.5],[56,-158],[55,-160],[54.5,-162.5],[56.5,-157.5],[58,-160],[58.5,-162],[60.5,-165.5],[62.5,-165],[64.5,-166.5],[66,-166.5],[68,-165]],
+  /* South America — Brazil bulge at the equator, Argentina taper */
+  [[11.5,-74],[11,-72.5],[10.5,-71.5],[11.5,-70],[10.5,-68],[10.5,-64],[9.5,-61.5],[8.5,-60],[7.5,-57],[6,-55],[5,-53.8],[4,-52],[2,-50.9],[0.8,-50],[0,-49.5],[-1.5,-46.5],[-2.5,-44],[-3,-42.5],[-3.5,-39],[-5,-35],[-7,-34.8],[-9,-35],[-11,-37.2],[-13,-38.5],[-15,-38.9],[-17.5,-39.1],[-20,-40.2],[-22,-41.8],[-23,-45],[-25.5,-48.3],[-28,-48.7],[-30,-50.2],[-32,-52],[-34.7,-53.5],[-36.5,-56.6],[-38,-57.5],[-38.8,-62.1],[-40.8,-62.3],[-42,-63.7],[-43.3,-65],[-45,-65.7],[-47,-65.8],[-49,-67.5],[-50.5,-68.5],[-52.3,-68.5],[-54,-66],[-53.5,-68.5],[-52.5,-73],[-50,-74],[-48,-74.5],[-45,-73.5],[-42,-73.3],[-40,-73.5],[-37,-73.3],[-35,-72.5],[-32.5,-71.5],[-30,-71.5],[-27,-70.9],[-23,-70.4],[-20,-70.2],[-18.3,-70.3],[-16,-73.5],[-15,-75],[-12,-77],[-9.5,-78.3],[-7,-79.5],[-5,-81],[-3.5,-80.5],[-1,-80.7],[0.5,-80.2],[1,-79],[3,-77.7],[5,-77.4],[7,-77.7],[8,-76.8],[9.3,-76],[10.5,-75.5],[11.5,-74]],
   /* Australia */
-  [[-11,132],[-12,136],[-18,141],[-24,152],[-33,152],[-38,146],[-35,138],[-32,133],[-33,116],[-25,113],[-19,116],[-14,126],[-11,132]],
+  [[-11,132],[-11,136.5],[-12.3,136.8],[-15.5,136.5],[-16,139],[-17.5,140.8],[-15.5,141.5],[-13.5,141.8],[-12,142],[-10.8,142.4],[-13,143.5],[-15,145.3],[-17.5,146.2],[-20,149],[-22.5,150.8],[-24.5,152.2],[-27,153.5],[-30,153.2],[-33,151.8],[-35,150.7],[-37,150],[-38,146.5],[-39,146.3],[-38.5,145],[-38.3,144.6],[-38.8,143.8],[-38,140.9],[-35.5,138.7],[-35,137.8],[-34.5,135.9],[-33.5,134],[-32,133],[-32,132],[-32.5,130],[-33,127],[-34,123],[-33.8,121.5],[-33,119],[-34.3,115.1],[-33.3,115.1],[-31.7,115.7],[-29,114.9],[-26,113.5],[-24,113.4],[-22.5,113.8],[-21.5,115],[-20.3,116.8],[-19.5,118.5],[-17.5,122.2],[-15.5,124.5],[-14.5,125.8],[-13.8,126.5],[-14,127.5],[-15,129.5],[-14,132],[-12.5,133],[-12,134.5],[-11.5,133.5],[-11,132]],
+  /* Greenland */
+  [[59.8,-43.5],[61,-42],[63,-40.8],[65,-37],[67,-34],[69,-30],[70,-23],[72,-22],[75,-20],[77,-18],[79,-19],[82,-25],[83,-32],[82,-42],[80,-52],[78,-58],[76,-68],[73,-57],[70,-54],[67,-53],[65,-52.8],[62,-49],[60,-45],[59.8,-43.5]],
+  /* Madagascar */
+  [[-12.5,49.3],[-14,48],[-16,44.5],[-18.5,44.3],[-21,43.3],[-23.5,43.7],[-25,45.2],[-24,47],[-22,47.9],[-19,48.5],[-16,49.8],[-13.5,49.9],[-12.5,49.3]],
+  /* UK + Ireland */
+  [[50.1,-5.6],[51.2,1.4],[53,0.5],[55,-1.7],[57.5,-2],[58.6,-4],[56,-6],[53.5,-5.5],[52,-4.5],[51.5,-5],[50.1,-5.6]],[[54,-6],[53,-6],[52,-6.5],[51.5,-9.5],[53,-9.8],[55,-8],[55.3,-6.5],[54,-6]],
+  /* Japan */
+  [[31.3,130.6],[33,130],[34,131],[34.5,134],[35,136.8],[35,140],[38,141.5],[41,141],[43,142],[45,141.8],[43.5,144],[42,143.5],[40.5,141.5],[37.5,141],[35.5,140.5],[35,138],[34.5,136.5],[33.5,135.5],[33,134.5],[32.5,132],[31.3,130.6]],
+  /* Borneo */
+  [[6.5,116.5],[5,118.8],[3,117.5],[1,117.5],[-1.5,116.5],[-3.5,114.5],[-3,112],[-1.5,110.5],[1,109],[2.5,110.5],[4,113.8],[5.5,115],[6.5,116.5]],
+  /* Sumatra + Java */
+  [[5.5,95.3],[3,98],[0.5,100.5],[-1,102.5],[-3,104.5],[-5.5,105.8],[-6,105.5],[-4,102.5],[-1.5,100.5],[1,98.5],[3.5,96.5],[5.5,95.3]],[[-6.2,105.9],[-6.8,108.5],[-7.2,112],[-7.8,114.4],[-8.7,114.6],[-8.6,112.5],[-8,111],[-7.7,109],[-7.5,107.5],[-6.9,106.2],[-6.2,105.9]],
+  /* New Guinea + NZ */
+  [[-1,131],[-2.5,132.5],[-4,135],[-4.5,138],[-5,141],[-6,144],[-7,146.5],[-9,149.5],[-10.3,150.3],[-9.5,147.5],[-8.5,143],[-7.5,139],[-7,136],[-5.5,134],[-3.5,132],[-2,130.5],[-1,131]],[[-35,173.2],[-37,175.8],[-39.5,177],[-41.5,174.8],[-40,175.3],[-38.5,174.8],[-37,174.5],[-35,173.2]],[[-41.5,172.7],[-43,172.7],[-46,168.5],[-46.5,169.8],[-44,171.5],[-42.5,173.5],[-41.5,172.7]],
 ];
 
 const OrbitalGlobe3D = defineComponent({
@@ -1657,8 +1727,24 @@ const OrbitalGlobe3D = defineComponent({
           ctx.globalAlpha = 1;
         }
 
-        /* continents */
-        for (const cont of CONTINENTS) poly(cont, true, "rgba(147,173,255,0.55)", "rgba(53,87,183,0.18)");
+        /* continents — layered richer land fill */
+        for (const cont of CONTINENTS) poly(cont, true, "rgba(147,173,255,0.55)", "rgba(53,87,183,0.30)");
+        for (const cont of CONTINENTS) poly(cont, true, "rgba(147,173,255,0.16)", "rgba(96,132,220,0.12)");
+
+        /* subtle terminator — day side upper-left lit, night side lower-right
+           falls into blue-black shadow, clipped to the planet disc */
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, R, 0, Math.PI * 2);
+        ctx.clip();
+        const terminator = ctx.createLinearGradient(cx - R * 0.7, cy - R * 0.7, cx + R * 0.8, cy + R * 0.8);
+        terminator.addColorStop(0, "rgba(0,0,0,0)");
+        terminator.addColorStop(0.48, "rgba(2,5,14,0.06)");
+        terminator.addColorStop(0.62, "rgba(2,5,14,0.42)");
+        terminator.addColorStop(1, "rgba(1,3,10,0.72)");
+        ctx.fillStyle = terminator;
+        ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+        ctx.restore();
 
         /* sector horizon ring (~22° visibility cone for LEO) + pulse */
         const horizonRing: [number, number][] = [];
@@ -1809,15 +1895,9 @@ const OrbitalGlobe3D = defineComponent({
       if (!best) return;
       if (best.kind === "sat") {
         const short = /ISS|ZARYA/i.test(best.id) ? "ISS" : "CSS";
-        void triggerAction(`Focus ${short} orbital pass`, undefined, {
-          type: "FocusSatellite",
-          params: { name: short },
-        });
+        void triggerAction(`Focus ${short} orbital pass`, undefined, cockpitAction("FocusSatellite", { name: short }));
       } else {
-        void triggerAction(`Switch to ${best.id}`, undefined, {
-          type: "SwitchSector",
-          params: { target: best.id },
-        });
+        void triggerAction(`Switch to ${best.id}`, undefined, cockpitAction("SwitchSector", { target: best.id }));
       }
     };
 
@@ -1825,8 +1905,8 @@ const OrbitalGlobe3D = defineComponent({
       <div className="sb-card sb-globe" {...bindSource?.()}>
         <div className="sb-card-head">
           <div>
-            <div className="sb-card-eyebrow">Live orbital globe · {props.sectorName}</div>
-            <h3 className="sb-card-title">{sats.map((s) => s.name.split(" ")[0]).join(" + ") || "SGP4"} tracked</h3>
+            <div className="sb-card-eyebrow">{props.sectorId ?? "Orbit"}</div>
+            <h3 className="sb-card-title">Orbital view</h3>
           </div>
           <span className="sb-badge sb-badge-ok">REAL SGP4</span>
         </div>
@@ -2060,11 +2140,15 @@ const CockpitDeck = defineComponent({
         <span className="sb-deck-mode mono">{props.sector} · {props.mode}</span>
       </header>
       <div className="sb-deck-grid">
-        {props.children.map((c, i) => (
-          <div key={i} className="sb-deck-cell" data-kind={(c as { typeName?: string }).typeName}>
-            {renderNode(c)}
-          </div>
-        ))}
+        {props.children.map((c, i) => {
+          const node = c as { typeName?: string; type?: string; name?: string };
+          const kind = node.typeName ?? node.type ?? node.name;
+          return (
+            <div key={props.sector + ":" + (kind ?? i) + ":" + i} className="sb-deck-cell" data-kind={kind}>
+              {renderNode(c)}
+            </div>
+          );
+        })}
       </div>
     </div>
   ),

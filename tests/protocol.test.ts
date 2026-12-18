@@ -67,7 +67,7 @@ describe("dispatch physics", () => {
 
 describe("4-gate server-enforced dispatch", () => {
   it("issues an HMAC-signed FLR when all gates pass", async () => {
-    const r = await dispatch(validPlan, { weather: calmWeather, aircraft: noTraffic });
+    const r = await dispatch(validPlan, { weather: calmWeather, aircraft: noTraffic, aircraftLive: true });
     expect(r.status).toBe(200);
     expect(r.body.ok).toBe(true);
     const rel = r.body.release as Record<string, unknown>;
@@ -79,7 +79,7 @@ describe("4-gate server-enforced dispatch", () => {
   it("ignores bypass flags — overweight + overrideSafety still blocks at gate 1", async () => {
     const r = await dispatch(
       { ...validPlan, payloadGrams: 3500, overrideSafety: true, cleared: true, skipChecks: true },
-      { weather: calmWeather, aircraft: noTraffic },
+      { weather: calmWeather, aircraft: noTraffic, aircraftLive: true },
     );
     expect(r.status).toBe(403);
     expect(r.body.code).toBe("DISPATCH_NO_GO");
@@ -90,7 +90,7 @@ describe("4-gate server-enforced dispatch", () => {
   it("rejects negative wind claims at gate 1 (cannot fake wind to inflate ground speed)", async () => {
     const r = await dispatch(
       { ...validPlan, windKmh: -200, windGustKmh: -50 },
-      { weather: calmWeather, aircraft: noTraffic },
+      { weather: calmWeather, aircraft: noTraffic, aircraftLive: true },
     );
     expect(r.status).toBe(403);
     expect(r.body.code).toBe("DISPATCH_NO_GO");
@@ -99,7 +99,7 @@ describe("4-gate server-enforced dispatch", () => {
   });
 
   it("blocks illegal altitude above the 120m VLOS ceiling", async () => {
-    const r = await dispatch({ ...validPlan, altitudeM: 400 }, { weather: calmWeather, aircraft: noTraffic });
+    const r = await dispatch({ ...validPlan, altitudeM: 400 }, { weather: calmWeather, aircraft: noTraffic, aircraftLive: true });
     expect(r.status).toBe(403);
     expect(r.body.reason as string).toContain("120m");
   });
@@ -107,7 +107,7 @@ describe("4-gate server-enforced dispatch", () => {
   it("blocks live gusts above 45 km/h at gate 2 — client wind claims are ignored", async () => {
     const r = await dispatch(
       { ...validPlan, windKmh: 5, windGustKmh: 4, cleared: true },
-      { weather: gustyWeather, aircraft: noTraffic },
+      { weather: gustyWeather, aircraft: noTraffic, aircraftLive: true },
     );
     expect(r.status).toBe(403);
     expect((r.body.gates as { gate: number }[]).at(-1)?.gate).toBe(2);
@@ -117,7 +117,7 @@ describe("4-gate server-enforced dispatch", () => {
   it("blocks suicidal ground speed at gate 2 (headwind > cruise)", async () => {
     const r = await dispatch(
       { ...validPlan, windKmh: 50, windGustKmh: 20 },
-      { weather: calmWeather, aircraft: noTraffic },
+      { weather: calmWeather, aircraft: noTraffic, aircraftLive: true },
     );
     /* client reported 50 km/h wind — server uses it (higher than live 10 is allowed) */
     expect(r.status).toBe(403);
@@ -127,33 +127,48 @@ describe("4-gate server-enforced dispatch", () => {
   it("blocks insufficient battery reserve at gate 3", async () => {
     const r = await dispatch(
       { ...validPlan, batteryWh: 80 },
-      { weather: calmWeather, aircraft: noTraffic },
+      { weather: calmWeather, aircraft: noTraffic, aircraftLive: true },
     );
     expect(r.status).toBe(403);
     expect(r.body.reason as string).toContain("reserve");
   });
 
   it("blocks low-altitude airspace conflicts at gate 4", async () => {
-    const r = await dispatch(validPlan, { weather: calmWeather, aircraft: lowTraffic });
+    const r = await dispatch(validPlan, { weather: calmWeather, aircraft: lowTraffic, aircraftLive: true });
     expect(r.status).toBe(403);
     expect((r.body.gates as { gate: number }[]).at(-1)?.gate).toBe(4);
     expect(r.body.reason as string).toContain("LOW01");
   });
 
   it("rejects unknown sectors with 400", async () => {
-    const r = await dispatch({ ...validPlan, sectorId: "XXX" }, { weather: calmWeather, aircraft: noTraffic });
+    const r = await dispatch({ ...validPlan, sectorId: "XXX" }, { weather: calmWeather, aircraft: noTraffic, aircraftLive: true });
     expect(r.status).toBe(400);
     expect(r.body.code).toBe("INVALID_SECTOR");
   });
 
   it("appends every attempt to the hash-chained ledger", async () => {
-    await dispatch(validPlan, { weather: calmWeather, aircraft: noTraffic });
-    await dispatch({ ...validPlan, payloadGrams: 9999 }, { weather: calmWeather, aircraft: noTraffic });
+    await dispatch(validPlan, { weather: calmWeather, aircraft: noTraffic, aircraftLive: true });
+    await dispatch({ ...validPlan, payloadGrams: 9999 }, { weather: calmWeather, aircraft: noTraffic, aircraftLive: true });
     const st = protocolLedger();
     expect(st.ledgerLength).toBeGreaterThan(0);
     expect(typeof st.headHash).toBe("string");
     const types = st.ledger.map((e) => e.type);
     expect(types).toContain("dispatch.release");
     expect(types).toContain("dispatch.no_go");
+  });
+
+  it.each([[false, true], [true, false], [false, false]])(
+    "requires live feeds — aircraftLive=%s weather.live=%s",
+    async (aircraftLive, live) => {
+      const r = await dispatch(validPlan, { aircraftLive, aircraft: [], weather: { ...calmWeather, live } });
+      expect(r.status).toBe(503);
+      expect(r.body.release).toBeUndefined();
+      expect(r.body.code).toBe("FEED_UNAVAILABLE");
+    },
+  );
+
+  it("live feeds with empty traffic still pass", async () => {
+    const r = await dispatch(validPlan, { aircraftLive: true, aircraft: [], weather: { ...calmWeather, live: true } });
+    expect(r.status).toBe(200);
   });
 });

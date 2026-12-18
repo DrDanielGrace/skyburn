@@ -125,13 +125,13 @@ export function playTrafficAdvisory(): void {
 export function playAirspaceAbort(): void {
   note(540, 0, 0.18, 0.11, "sawtooth", 760);
   note(540, 0.26, 0.18, 0.11, "sawtooth", 760);
-  speakCallout("Abort. Airspace violation.", "warning");
+  speakCallout("Preflight stopped. Nearby traffic.", "warning");
 }
 
 /** Clearance granted — ascending triad + voice. */
 export function playClearanceGranted(): void {
   playClearanceChime();
-  speakCallout("Clearance granted", "advisory");
+  speakCallout("Simulation passed", "advisory");
 }
 
 /** ISS acquired — orbital ping + voice. */

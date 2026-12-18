@@ -8,7 +8,7 @@ import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { generateSystemPrompt } from "@openuidev/lang-core";
-import { fetchTlesForPack, getTelemetry, getSector, type Sector } from "./aerospace.js";
+import { fetchTlesForPack, getTelemetry, getSector } from "./aerospace.js";
 import { detectIntent, detectSector, streamProgram, synthesize, INTENTS, type Intent } from "./synthesizer.js";
 import { dispatch, protocolLedger } from "./protocol.js";
 
@@ -323,14 +323,6 @@ function healthPayload(tel: Awaited<ReturnType<typeof getTelemetry>>) {
   };
 }
 
-function resolveSector(raw: unknown, prompt: string): Sector {
-  /* explicit sector field > sector mentioned in prompt > default LHR */
-  if (raw !== undefined) return getSector(raw);
-  const fromPrompt = detectSector(prompt);
-  if (fromPrompt) return getSector(fromPrompt);
-  return getSector(undefined);
-}
-
 async function handleStream(req: IncomingMessage, res: ServerResponse) {
   const raw = await readBody(req);
   let body: Record<string, unknown> = {};
@@ -347,7 +339,9 @@ async function handleStream(req: IncomingMessage, res: ServerResponse) {
     typeof body.scenario === "string" && (INTENTS as readonly string[]).includes(body.scenario)
       ? (body.scenario as Intent)
       : undefined;
-  const sector = resolveSector(body.sector, prompt);
+  /* explicit sector (deterministic scenario chips) > sector mentioned in a
+     typed prompt > client fallback sector > default LHR */
+  const sector = body.sector !== undefined ? getSector(body.sector) : getSector(detectSector(prompt) ?? body.fallbackSector);
 
   const ip = clientIp(req);
   const active = sseActive.get(ip) ?? 0;
@@ -403,7 +397,9 @@ async function handleStream(req: IncomingMessage, res: ServerResponse) {
     emit("meta", { mode: "live-synthesizer", note: `llm ${cfg.provider} unavailable — synthesized from live data` });
   }
 
-  const { program } = synthesize({ prompt, telemetry, scenario });
+  const callsign =
+    typeof body.callsign === "string" && /^[A-Z0-9-]{1,12}$/i.test(body.callsign) ? body.callsign.toUpperCase() : undefined;
+  const { program } = synthesize({ prompt, telemetry, scenario, callsign });
   for await (const chunk of streamProgram(program, ac.signal)) {
     emit("chunk", { text: chunk });
   }
@@ -499,7 +495,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     }
     const sector = getSector(body.sectorId);
     const tel = await getTelemetry(sector);
-    const r = await dispatch(body, { weather: tel.weather, aircraft: tel.aircraft.list });
+    const r = await dispatch(body, { weather: tel.weather, aircraft: tel.aircraft.list, aircraftLive: tel.aircraft.live });
     sendJson(res, r.status, r.body);
     return;
   }
